@@ -33,6 +33,18 @@ button.small{margin:0;padding:5px 10px;font-size:13px;background:transparent;col
 <p class="lead">Hostel trips, flat expenses, group dinners — add who paid, and SplitSettle works out who owes whom, then simplifies it into the <strong>fewest possible payments</strong>. Try adding your own expense below.</p>
 <p><a href="https://github.com/devojeet12422/SplitSettle">View the full FastAPI project on GitHub ↗</a></p>
 
+
+<section class="card" style="margin-top:26px">
+<h2>👥 Create your own group</h2>
+<p class="muted">The demo names are just an example — use your real friends' names here.</p>
+<label>Group name</label><input id="newGroupName" placeholder="Hostel room 204">
+<label>Members (comma separated)</label><input id="newMembers" placeholder="Aman, Sneha, Vikram, Ishita">
+<button onclick="createGroup()">Create my group</button>
+<label>Add one more friend to the current group</label>
+<input id="extraMember" placeholder="Friend's name">
+<button class="secondary" onclick="addMember()">Add friend</button>
+<div id="groupStatus" class="muted" style="margin-top:12px"></div>
+</section>
 <div class="grid">
 <section class="card">
 <h2>Add an expense</h2>
@@ -54,15 +66,17 @@ button.small{margin:0;padding:5px 10px;font-size:13px;background:transparent;col
 </div>
 
 <section class="card" style="margin-top:18px">
-<h2>🧾 Expenses — Goa trip 🏖️</h2><div id="expenses"></div>
+<h2 id="groupTitle">🧾 Expenses — Goa trip 🏖️</h2><div id="expenses"></div>
 </section>
 <p class="muted">Built by Devojeet Dey · Python, FastAPI, SQLite, debt-simplification algorithm · <a href="https://github.com/devojeet12422/SplitSettle">Source code</a></p>
 </div>
 
 <script>
-const members = ["Devojeet", "Aarav", "Priya", "Rohan"];
+let members = ["Devojeet", "Aarav", "Priya", "Rohan"];
+let groupName = "Goa trip 🏖️";
 let expenses = [];
 const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const rupees = paise => "₹" + (paise / 100).toLocaleString("en-IN", {minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2});
 
 function splitAmount(amountPaise, participants) {
@@ -102,6 +116,8 @@ function addExpenseData(payer, amountPaise, description, participants) {
 }
 
 function resetDemo() {
+  members = ["Devojeet", "Aarav", "Priya", "Rohan"];
+  groupName = "Goa trip 🏖️";
   expenses = [];
   addExpenseData("Priya", 90000, "Beach shack dinner", ["Devojeet", "Priya", "Rohan"]);
   addExpenseData("Aarav", 160000, "Scooter rental + petrol", members);
@@ -110,13 +126,57 @@ function resetDemo() {
   render();
 }
 
+
+function cleanNames(raw) {
+  return raw.split(",").map(s => s.trim().replace(/\s+/g, " ")).filter(Boolean);
+}
+
+function validateNames(names) {
+  if (names.length < 2) return "Add at least 2 friends, separated by commas.";
+  if (names.length > 20) return "That's a lot of friends! Keep the group to 20 people or fewer.";
+  const seen = new Set();
+  for (const name of names) {
+    if (name.length > 40) return `"${name.slice(0, 20)}…" is too long — keep names under 40 characters.`;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return `"${name}" appears twice — each friend needs a unique name (try adding a surname initial).`;
+    seen.add(key);
+  }
+  return null;
+}
+
+function createGroup() {
+  const names = cleanNames($("newMembers").value);
+  const error = validateNames(names);
+  if (error) { $("groupStatus").textContent = "⚠️ " + error; return; }
+  members = names;
+  groupName = $("newGroupName").value.trim() || "My group";
+  expenses = [];
+  $("groupStatus").textContent = `✅ Group "${groupName}" created with ${names.join(", ")}. Now add your first expense below.`;
+  render();
+}
+
+function addMember() {
+  const name = $("extraMember").value.trim().replace(/\s+/g, " ");
+  if (!name) { $("groupStatus").textContent = "⚠️ Type your friend's name first."; return; }
+  if (name.length > 40) { $("groupStatus").textContent = "⚠️ That name is too long — keep it under 40 characters."; return; }
+  if (members.some(m => m.toLowerCase() === name.toLowerCase())) {
+    $("groupStatus").textContent = `⚠️ "${name}" is already in this group.`;
+    return;
+  }
+  if (members.length >= 20) { $("groupStatus").textContent = "⚠️ This group already has 20 people."; return; }
+  members.push(name);
+  $("extraMember").value = "";
+  $("groupStatus").textContent = `✅ ${name} added to "${groupName}".`;
+  render();
+}
+
 function addExpense() {
   const participants = [...document.querySelectorAll("#participants input:checked")].map(el => el.value);
   const amountPaise = Math.round(Number($("amount").value) * 100);
-  if (!$("desc").value.trim() || !(amountPaise > 0) || !participants.length) {
-    $("status").textContent = "Please add a description, a valid amount, and at least one person to split between.";
-    return;
-  }
+  if (!$("desc").value.trim()) { $("status").textContent = "⚠️ What was the expense for? Add a short description."; return; }
+  if (!Number.isFinite(amountPaise) || amountPaise <= 0) { $("status").textContent = "⚠️ Enter a valid amount greater than ₹0."; return; }
+  if (amountPaise > 100000000) { $("status").textContent = "⚠️ That amount looks too large — please check it (max ₹10,00,000 per expense)."; return; }
+  if (!participants.length) { $("status").textContent = "⚠️ Tick at least one person to split this expense between."; return; }
   addExpenseData($("payer").value, amountPaise, $("desc").value.trim(), participants);
   $("desc").value = ""; $("amount").value = "";
   $("status").textContent = "Expense added ✅ Watch the settle-up list update.";
@@ -126,23 +186,24 @@ function addExpense() {
 function deleteExpense(index) { expenses.splice(index, 1); render(); }
 
 function render() {
-  $("payer").innerHTML = members.map(m => `<option>${m}</option>`).join("");
+  $("groupTitle").textContent = `🧾 Expenses — ${groupName}`;
+  $("payer").innerHTML = members.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
   $("participants").innerHTML = members.map(m =>
-    `<label><input type="checkbox" value="${m}" checked>${m}</label>`).join("");
+    `<label><input type="checkbox" value="${esc(m)}" checked>${esc(m)}</label>`).join("");
   const balances = computeBalances();
   const settlements = simplifyDebts(balances);
   $("total").textContent = rupees(expenses.reduce((sum, e) => sum + e.amountPaise, 0));
   $("settlements").innerHTML = settlements.length
-    ? settlements.map(s => `<div class="row"><span><strong>${s.from}</strong> pays <strong>${s.to}</strong></span><span class="pos">${rupees(s.amountPaise)}</span></div>`).join("")
+    ? settlements.map(s => `<div class="row"><span><strong>${esc(s.from)}</strong> pays <strong>${esc(s.to)}</strong></span><span class="pos">${rupees(s.amountPaise)}</span></div>`).join("")
     : `<p class="muted">Everyone is settled up 🎉</p>`;
   $("balances").innerHTML = members.map(m => {
     const b = balances[m];
     const label = b > 0 ? `gets back ${rupees(b)}` : b < 0 ? `owes ${rupees(-b)}` : "settled";
     const cls = b > 0 ? "pos" : b < 0 ? "neg" : "muted";
-    return `<div class="row"><span>${m}</span><span class="${cls}">${label}</span></div>`;
+    return `<div class="row"><span>${esc(m)}</span><span class="${cls}">${label}</span></div>`;
   }).join("");
   $("expenses").innerHTML = expenses.length
-    ? expenses.map((e, i) => `<div class="row"><span>${e.description}<br><span class="muted">${e.payer} paid · split between ${e.participants.join(", ")}</span></span><span>${rupees(e.amountPaise)} <button class="small" onclick="deleteExpense(${i})">✕</button></span></div>`).join("")
+    ? expenses.map((e, i) => `<div class="row"><span>${esc(e.description)}<br><span class="muted">${esc(e.payer)} paid · split between ${e.participants.map(esc).join(", ")}</span></span><span>${rupees(e.amountPaise)} <button class="small" onclick="deleteExpense(${i})">✕</button></span></div>`).join("")
     : `<p class="muted">No expenses yet.</p>`;
 }
 
