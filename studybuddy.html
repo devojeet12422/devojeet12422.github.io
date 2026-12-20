@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="StudyBuddy AI live demo — ask questions about your study notes and get answers grounded in your document.">
+<title>StudyBuddy AI — Live Demo | Devojeet Dey</title>
+<style>
+:root{--bg:#0b1020;--panel:#141b31;--panel2:#1a2340;--text:#edf2ff;--muted:#a9b5ce;--accent:#a78bfa;--accent2:#06b6d4;--line:rgba(255,255,255,.12);--danger:#ff8787}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 85% 0%,#2a1a50 0,transparent 34%),var(--bg);color:var(--text);font:16px/1.6 Inter,Segoe UI,Arial,sans-serif}
+.wrap{width:min(980px,92%);margin:auto;padding:34px 0 60px}
+h1{font-size:clamp(34px,6vw,54px);margin:0}h1 span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{color:var(--muted);max-width:720px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:26px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px}.card h2{margin:0 0 14px;font-size:20px}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
+textarea,input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:15px;font-family:inherit}
+textarea{min-height:220px;resize:vertical}
+button{margin-top:14px;padding:11px 18px;border:0;border-radius:10px;background:var(--accent);color:#1b1035;font-weight:750;cursor:pointer}
+button.secondary{background:transparent;color:var(--text);border:1px solid var(--line)}
+.muted{color:var(--muted);font-size:14px}a{color:var(--accent2)}
+.badge{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:30px;padding:4px 12px;font-size:13px;color:var(--muted)}
+.passage{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:12px}
+.score{color:var(--accent2);font-size:13px;font-weight:700}
+#status{margin-top:12px;color:var(--danger)}
+.chip{display:inline-block;margin:6px 6px 0 0;padding:7px 12px;border:1px solid var(--line);border-radius:30px;background:var(--panel2);color:var(--text);cursor:pointer;font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<p><a href="https://devojeet12422.github.io/">← Devojeet Dey</a> &nbsp;<span class="badge">Live demo · runs in your browser</span></p>
+<h1>StudyBuddy <span>AI</span> 🤖</h1>
+<p class="lead">Paste your study notes, ask a question, and get an answer grounded in <strong>your own document</strong> — with the exact source passages shown. This browser demo uses the same retrieval idea as the full app (chunking + TF-IDF + cosine similarity); the full version adds PDF/DOCX upload and Groq LLM answers.</p>
+<p><a href="https://github.com/devojeet12422/StudyBuddy-AI">View the full project on GitHub ↗</a></p>
+
+<div class="grid">
+<section class="card">
+<h2>📄 Your study notes</h2>
+<textarea id="notes" placeholder="Paste your notes here…"></textarea>
+<label>…or upload a .txt file</label>
+<input id="file" type="file" accept=".txt,text/plain">
+<button class="secondary" onclick="loadSample()">Load sample DBMS notes</button>
+<div id="status"></div>
+</section>
+
+<section class="card">
+<h2>💬 Ask a question</h2>
+<input id="question" placeholder="What is normalisation and why is it used?">
+<div>
+<span class="chip" onclick="askSample(this)">What is normalisation?</span>
+<span class="chip" onclick="askSample(this)">Difference between primary key and foreign key?</span>
+<span class="chip" onclick="askSample(this)">What is ACID in transactions?</span>
+</div>
+<button onclick="ask()">Ask StudyBuddy</button>
+<div id="answer" style="margin-top:16px"></div>
+</section>
+</div>
+<p class="muted">Built by Devojeet Dey · Python, Streamlit, RAG, TF-IDF retrieval, Groq LLM API</p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const STOP = new Set("the a an and or of to in is are was were be been what why how when where which who whom this that these those it its as at by for with on from into about between difference explain define".split(" "));
+
+const SAMPLE = `Database Management Systems (DBMS) Notes
+
+A database is an organised collection of structured data stored electronically. A DBMS is software that lets users create, read, update and delete data while controlling access and maintaining consistency.
+
+Keys: A primary key uniquely identifies each row in a table and cannot contain NULL values. A foreign key is a column that references the primary key of another table, creating a relationship between the two tables and enforcing referential integrity. A candidate key is any column or set of columns that could serve as a primary key. A super key is any set of attributes that uniquely identifies a row.
+
+Normalisation is the process of organising a database to reduce redundancy and improve data integrity. It splits large tables into smaller related tables. First Normal Form (1NF) requires atomic values in every cell. Second Normal Form (2NF) removes partial dependencies on part of a composite key. Third Normal Form (3NF) removes transitive dependencies, where a non-key attribute depends on another non-key attribute. Boyce-Codd Normal Form (BCNF) is a stricter version of 3NF. Normalisation prevents update, insertion and deletion anomalies, at the cost of more joins during queries.
+
+Transactions: A transaction is a sequence of operations treated as a single unit of work. ACID properties guarantee reliability. Atomicity means all operations succeed or none do. Consistency means the database moves from one valid state to another. Isolation means concurrent transactions do not interfere with each other. Durability means committed changes survive system crashes.
+
+Indexing: An index is a data structure, often a B-tree, that speeds up data retrieval at the cost of extra storage and slower writes. A clustered index determines the physical order of rows, while a non-clustered index is a separate structure pointing to rows.
+
+SQL joins combine rows from two or more tables. An inner join returns only matching rows. A left join returns all rows from the left table and matched rows from the right. A right join does the opposite, and a full outer join returns all rows from both tables.`;
+
+function loadSample() {
+  $("notes").value = SAMPLE;
+  $("status").textContent = "";
+}
+
+$("file").addEventListener("change", event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) { $("status").textContent = "⚠️ That file is over 2 MB — please use a smaller .txt file in this demo."; return; }
+  file.text().then(text => { $("notes").value = text; $("status").textContent = ""; });
+});
+
+function tokenize(text) {
+  return text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/)
+    .filter(word => word.length > 2 && !STOP.has(word));
+}
+
+function chunkText(text, size = 700, overlap = 150) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const chunks = [];
+  for (let start = 0; start < clean.length; start += size - overlap) {
+    chunks.push(clean.slice(start, start + size));
+    if (start + size >= clean.length) break;
+  }
+  return chunks;
+}
+
+function retrieve(question, chunks, topK = 3) {
+  const docs = chunks.map(tokenize);
+  const df = {};
+  docs.forEach(tokens => new Set(tokens).forEach(token => { df[token] = (df[token] || 0) + 1; }));
+  const idf = token => Math.log((docs.length + 1) / ((df[token] || 0) + 1)) + 1;
+  const vector = tokens => {
+    const counts = {};
+    tokens.forEach(token => { counts[token] = (counts[token] || 0) + 1; });
+    const vec = {};
+    let norm = 0;
+    for (const [token, count] of Object.entries(counts)) {
+      vec[token] = (count / tokens.length) * idf(token);
+      norm += vec[token] ** 2;
+    }
+    norm = Math.sqrt(norm) || 1;
+    for (const token in vec) vec[token] /= norm;
+    return vec;
+  };
+  const queryVec = vector(tokenize(question));
+  return docs.map((tokens, index) => {
+    const docVec = vector(tokens);
+    let score = 0;
+    for (const token in queryVec) score += queryVec[token] * (docVec[token] || 0);
+    return {index, score, text: chunks[index]};
+  }).filter(result => result.score > 0.02).sort((a, b) => b.score - a.score).slice(0, topK);
+}
+
+function bestSentences(question, passages) {
+  const terms = new Set(tokenize(question));
+  const sentences = passages.flatMap((passage, passageIndex) =>
+    (passage.text.match(/[^.!?]+[.!?]+/g) || [passage.text]).map(sentence => {
+      const words = new Set(tokenize(sentence));
+      const hits = [...terms].filter(term => words.has(term)).length;
+      return {sentence: sentence.trim(), hits, passageIndex};
+    })
+  ).filter(item => item.hits > 0).sort((a, b) => b.hits - a.hits);
+  const picked = [];
+  const seen = new Set();
+  for (const item of sentences) {
+    const key = item.sentence.slice(0, 60);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    picked.push(item);
+    if (picked.length === 3) break;
+  }
+  return picked;
+}
+
+function askSample(el) {
+  if (!$("notes").value.trim()) loadSample();
+  $("question").value = el.textContent.trim();
+  ask();
+}
+
+function ask() {
+  const notes = $("notes").value.trim();
+  const question = $("question").value.trim();
+  if (notes.length < 100) {
+    $("answer").innerHTML = `<p class="muted">⚠️ Paste some study notes first (at least a paragraph), or tap “Load sample DBMS notes”.</p>`;
+    return;
+  }
+  if (!question) {
+    $("answer").innerHTML = `<p class="muted">⚠️ Type a question first.</p>`;
+    return;
+  }
+  const passages = retrieve(question, chunkText(notes));
+  if (!passages.length) {
+    $("answer").innerHTML = `<p>🤔 I couldn't find anything about that in your notes. Try rephrasing, or check the topic is covered in the document — StudyBuddy only answers from your material, it doesn't guess.</p>`;
+    return;
+  }
+  const sentences = bestSentences(question, passages);
+  const answerHtml = sentences.length
+    ? sentences.map(item => `${esc(item.sentence)} <span class="score">[${item.passageIndex + 1}]</span>`).join(" ")
+    : esc(passages[0].text);
+  $("answer").innerHTML = `
+    <h3 style="margin:0 0 8px">Answer</h3>
+    <p>${answerHtml}</p>
+    <h3 style="margin:18px 0 4px">Source passages</h3>
+    ${passages.map((passage, i) => `
+      <div class="passage"><span class="score">[${i + 1}] relevance ${(passage.score * 100).toFixed(0)}%</span>
+      <p style="margin:6px 0 0">${esc(passage.text)}</p></div>`).join("")}`;
+}
+
+loadSample();
+</script>
+</body>
+</html>

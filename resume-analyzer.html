@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="AI Resume & Career Analyzer live demo — ATS score, skill detection, career matching and a learning roadmap.">
+<title>AI Resume & Career Analyzer — Live Demo | Devojeet Dey</title>
+<style>
+:root{--bg:#0b1020;--panel:#141b31;--panel2:#1a2340;--text:#edf2ff;--muted:#a9b5ce;--accent:#60a5fa;--accent2:#f472b6;--line:rgba(255,255,255,.12);--danger:#ff8787;--good:#63e6be}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 85% 0%,#1a2a50 0,transparent 34%),var(--bg);color:var(--text);font:16px/1.6 Inter,Segoe UI,Arial,sans-serif}
+.wrap{width:min(980px,92%);margin:auto;padding:34px 0 60px}
+h1{font-size:clamp(32px,6vw,50px);margin:0}h1 span{background:linear-gradient(90deg,var(--accent),#a78bfa,var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{color:var(--muted);max-width:720px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:26px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px}.card h2{margin:0 0 14px;font-size:20px}
+textarea{width:100%;min-height:340px;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:14px;font-family:inherit;resize:vertical}
+button{margin-top:14px;padding:11px 18px;border:0;border-radius:10px;background:var(--accent);color:#07182e;font-weight:750;cursor:pointer}
+button.secondary{background:transparent;color:var(--text);border:1px solid var(--line)}
+.muted{color:var(--muted);font-size:14px}a{color:var(--accent)}
+.badge{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:30px;padding:4px 12px;font-size:13px;color:var(--muted)}
+.row{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}
+.big{font-size:44px;font-weight:900;color:var(--good)}
+.tag{display:inline-block;margin:4px 4px 0 0;padding:5px 11px;border-radius:30px;background:var(--panel2);border:1px solid var(--line);font-size:13px}
+.tag.missing{color:var(--danger)}
+.bar{height:10px;background:var(--panel2);border-radius:6px;overflow:hidden;margin-top:5px}
+.bar div{height:100%;background:linear-gradient(90deg,var(--accent),var(--good))}
+#status{margin-top:12px;color:var(--danger)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<p><a href="https://devojeet12422.github.io/">← Devojeet Dey</a> &nbsp;<span class="badge">Live demo · your resume never leaves your browser</span></p>
+<h1>AI Resume &amp; <span>Career Analyzer</span> 🤖</h1>
+<p class="lead">Paste your resume text and get an <strong>ATS compatibility score</strong>, detected skills, matches against <strong>9 career profiles</strong>, and a personalised learning roadmap for the gaps. The full app accepts PDF uploads — this browser demo works on pasted text so nothing is uploaded anywhere.</p>
+<p><a href="https://github.com/devojeet12422/AI-Resume-Career-Analyzer">View the full project on GitHub ↗</a></p>
+
+<div class="grid">
+<section class="card">
+<h2>📄 Your resume</h2>
+<textarea id="resume" placeholder="Paste your resume text here…"></textarea>
+<button onclick="analyze()">Analyse my resume</button>
+<button class="secondary" onclick="loadSample()">Load a sample resume</button>
+<div id="status"></div>
+</section>
+
+<section class="card">
+<h2>🎯 Results</h2>
+<div id="results"><p class="muted">Paste a resume (or load the sample) and tap “Analyse my resume”.</p></div>
+</section>
+</div>
+<p class="muted">Built by Devojeet Dey · Python, Streamlit, PyMuPDF, ATS analysis, career matching</p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const PROFILES = {
+  "Web Developer": ["html", "css", "javascript", "git", "responsive design"],
+  "Frontend Developer": ["html", "css", "javascript", "react", "typescript", "tailwind"],
+  "Backend Developer": ["python", "java", "sql", "rest api", "node.js", "databases"],
+  "Full Stack Developer": ["html", "css", "javascript", "react", "python", "sql", "rest api", "git"],
+  "Software Developer": ["python", "java", "c++", "data structures", "algorithms", "git", "sql"],
+  "Data Analyst": ["python", "sql", "excel", "pandas", "data visualisation", "statistics"],
+  "Data Scientist": ["python", "machine learning", "statistics", "pandas", "scikit-learn", "sql"],
+  "Machine Learning Engineer": ["python", "machine learning", "deep learning", "tensorflow", "pytorch", "scikit-learn"],
+  "AI Engineer": ["python", "machine learning", "llm", "rag", "prompt engineering", "api", "streamlit"],
+};
+const ALL_SKILLS = [...new Set(Object.values(PROFILES).flat())];
+
+const SAMPLE = `Devojeet Dey
+Email: devojeet12422@gmail.com | Phone: +91 98765 43210
+LinkedIn: linkedin.com/in/devojeet-dey | GitHub: github.com/devojeet12422
+
+Summary
+Third-year B.Tech Computer Science (AI/ML) student building practical AI and software products. Interested in software engineering, RAG systems and applied machine learning.
+
+Education
+B.Tech Computer Science & Engineering (AI/ML), Roorkee Institute of Technology, expected 2028. CGPA 7.04/10.
+
+Projects
+StudyBuddy AI — Document question-answering app using retrieval-augmented generation (RAG), TF-IDF retrieval and the Groq LLM API. Built with Python and Streamlit; supports PDF, DOCX and TXT uploads.
+AI Resume & Career Analyzer — Streamlit app that scores resumes for ATS compatibility, detects skills and matches 9 career profiles with a learning roadmap.
+SplitSettle — Group expense splitter with a debt-simplification algorithm, FastAPI and SQLite backend, REST API, Docker and pytest tests.
+
+Skills
+Python, C, C++, Java, SQL, HTML, CSS, JavaScript, Git, Streamlit, FastAPI, REST API, Machine Learning, RAG, LLM, Prompt Engineering, scikit-learn, Pandas, Data Structures, Algorithms
+
+Certifications
+RDBMS PostgreSQL Training, Spoken Tutorial IIT Bombay, scored 92.50%.
+
+Experience
+Built and deployed 3 public projects on GitHub, improving project documentation and presentation for placement season.`;
+
+function loadSample() {
+  $("resume").value = SAMPLE;
+  $("status").textContent = "";
+  analyze();
+}
+
+function hasSkill(text, skill) {
+  const escaped = skill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(text);
+}
+
+function analyze() {
+  const raw = $("resume").value;
+  const text = raw.toLowerCase();
+  const words = raw.trim().split(/\s+/).filter(Boolean).length;
+  if (words < 40) {
+    $("status").textContent = "⚠️ That looks too short for a resume — paste the full text (at least a few sections), or load the sample.";
+    return;
+  }
+  $("status").textContent = "";
+
+  const checks = [];
+  const addCheck = (label, score, max) => checks.push({label, score, max});
+
+  // Contact details (20)
+  let contact = 0;
+  if (/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(raw)) contact += 5;
+  if (/(\+?\d[\d\s-]{8,}\d)/.test(raw)) contact += 5;
+  if (text.includes("linkedin")) contact += 5;
+  if (text.includes("github")) contact += 5;
+  addCheck("Contact details (email, phone, LinkedIn, GitHub)", contact, 20);
+
+  // Sections (30)
+  const sections = ["education", "experience", "projects", "skills", "certification"];
+  const foundSections = sections.filter(section => text.includes(section));
+  addCheck(`Resume sections (${foundSections.length}/${sections.length} found)`, foundSections.length * 6, 30);
+
+  // Length (15)
+  const lengthScore = words >= 300 && words <= 900 ? 15 : words >= 200 ? 10 : words >= 100 ? 6 : 3;
+  addCheck(`Resume length (${words} words)`, lengthScore, 15);
+
+  // Skills / keywords (20)
+  const detected = ALL_SKILLS.filter(skill => hasSkill(text, skill));
+  addCheck(`Skills detected (${detected.length})`, Math.min(20, detected.length * 2), 20);
+
+  // Quality signals (15): numbers/results + action verbs
+  let quality = 0;
+  if (/\d+\s*%/.test(raw)) quality += 5;
+  if (/\b(built|developed|designed|implemented|deployed|improved|led|created)\b/i.test(raw)) quality += 5;
+  if (/https?:\/\//i.test(raw) || text.includes("github.com")) quality += 5;
+  addCheck("Impact signals (numbers, action verbs, links)", quality, 15);
+
+  const ats = Math.min(100, checks.reduce((sum, check) => sum + check.score, 0));
+  const verdict = ats >= 80 ? "🟢 Strong ATS-friendly structure."
+    : ats >= 60 ? "🟡 Decent — a few fixes will make it much stronger."
+    : "🔴 Needs improvement for ATS compatibility.";
+
+  const matches = Object.entries(PROFILES).map(([profile, required]) => {
+    const have = required.filter(skill => detected.includes(skill));
+    const missing = required.filter(skill => !detected.includes(skill));
+    return {profile, percent: Math.round(have.length / required.length * 100), have, missing};
+  }).sort((a, b) => b.percent - a.percent);
+  const best = matches[0];
+
+  const suggestions = [];
+  if (contact < 20) suggestions.push("Add missing contact links — recruiters and ATS both look for email, phone, LinkedIn and GitHub.");
+  sections.filter(s => !foundSections.includes(s)).forEach(s =>
+    suggestions.push(`Add a clear “${s[0].toUpperCase() + s.slice(1)}” section heading.`));
+  if (words < 300) suggestions.push("Your resume is quite short — expand project descriptions with what you built and the impact.");
+  if (words > 900) suggestions.push("Your resume is long — trim it towards one focused page.");
+  if (!/\d+\s*%/.test(raw)) suggestions.push("Add measurable results (percentages, users, scores) to your project bullets.");
+  if (!suggestions.length) suggestions.push("Looking strong — keep tailoring keywords to each job description you apply to.");
+
+  $("results").innerHTML = `
+    <div class="muted">ATS compatibility</div>
+    <div class="big">${ats}%</div>
+    <p>${verdict}</p>
+    ${checks.map(check => `
+      <div class="row"><span>${esc(check.label)}</span><strong>${check.score}/${check.max}</strong></div>`).join("")}
+    <h2 style="margin-top:24px">🔍 Skills detected</h2>
+    <p>${detected.length ? detected.map(skill => `<span class="tag">${esc(skill)}</span>`).join("") : '<span class="muted">No known skills detected — add a Skills section.</span>'}</p>
+    <h2 style="margin-top:24px">🏆 Career matches</h2>
+    ${matches.slice(0, 5).map(match => `
+      <div style="margin-top:12px"><div class="row" style="border:0;padding:0"><span>${esc(match.profile)}</span><strong>${match.percent}%</strong></div>
+      <div class="bar"><div style="width:${match.percent}%"></div></div></div>`).join("")}
+    <h2 style="margin-top:24px">📚 Roadmap for ${esc(best.profile)}</h2>
+    ${best.missing.length
+      ? `<p class="muted">Learn these next to close the gap:</p><p>${best.missing.map(skill => `<span class="tag missing">${esc(skill)}</span>`).join("")}</p>`
+      : `<p>🎉 Your resume already covers the skills for this profile!</p>`}
+    <h2 style="margin-top:24px">💡 Suggestions</h2>
+    <ul>${suggestions.map(s => `<li>${esc(s)}</li>`).join("")}</ul>`;
+}
+</script>
+</body>
+</html>
