@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ExamSeat — Exam Seating Plan Generator &amp; Finder</title>
+<meta name="description" content="Generate an exam seating plan that keeps same-branch students apart, then find any seat by roll number. Works offline.">
+<style>
+  :root{
+    --bg:#f4f6fb; --card:#ffffff; --ink:#17203a; --muted:#5b657d;
+    --line:#dbe1ee; --accent:#2456c8; --accent-ink:#ffffff;
+    --error-bg:#fdecec; --error-line:#f3b8b8; --error-ink:#8c1d1d;
+    --ok-bg:#e9f7ee; --ok-line:#b7e2c6; --ok-ink:#14532d;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       background:var(--bg);color:var(--ink);line-height:1.45}
+  .wrap{max-width:1080px;margin:0 auto;padding:24px 16px 48px}
+  header h1{margin:0 0 4px;font-size:1.9rem}
+  header p{margin:0 0 20px;color:var(--muted);max-width:70ch}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+        padding:18px;margin-bottom:18px;box-shadow:0 1px 3px rgba(23,32,58,.06)}
+  .card h2{margin:0 0 12px;font-size:1.05rem}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  label{display:block;font-weight:600;font-size:.88rem;margin-bottom:5px}
+  .hint{font-weight:400;color:var(--muted);font-size:.8rem}
+  input[type="text"],input[type="number"],textarea{
+    width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:9px;
+    font:inherit;background:#fff;color:var(--ink)}
+  textarea{min-height:92px;resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:.85rem}
+  input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+  button{font:inherit;font-weight:600;border-radius:9px;padding:9px 16px;cursor:pointer;
+         border:1px solid var(--line);background:#fff;color:var(--ink)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  button:hover{filter:brightness(.97)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .msg{display:none;border-radius:9px;padding:10px 13px;margin-top:14px;font-size:.92rem}
+  .msg.error{display:block;background:var(--error-bg);border:1px solid var(--error-line);color:var(--error-ink)}
+  .msg.ok{display:block;background:var(--ok-bg);border:1px solid var(--ok-line);color:var(--ok-ink)}
+  .stats{display:flex;flex-wrap:wrap;gap:10px}
+  .stat{border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-width:118px}
+  .stat b{display:block;font-size:1.25rem;line-height:1.2}
+  .stat span{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.04em}
+  .legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .chip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);
+        border-radius:999px;padding:3px 11px 3px 5px;font-size:.85rem;font-weight:600}
+  .swatch{width:16px;height:16px;border-radius:5px;border:1px solid rgba(0,0,0,.18)}
+  .room{margin-bottom:22px}
+  .room h3{margin:0 0 4px;font-size:1rem}
+  .room .meta{color:var(--muted);font-size:.85rem;margin:0 0 10px}
+  .board{text-align:center;color:var(--muted);font-size:.78rem;letter-spacing:.18em;
+         border:1px dashed var(--line);border-radius:8px;padding:4px;margin-bottom:10px}
+  .seats{display:grid;gap:7px}
+  .seat{border:1.5px solid;border-radius:9px;padding:7px 4px;text-align:center;
+        min-width:0;overflow:hidden}
+  .seat .roll{display:block;font-weight:700;font-size:.82rem;white-space:nowrap;
+              overflow:hidden;text-overflow:ellipsis}
+  .seat .branch{display:block;font-size:.7rem;opacity:.85;letter-spacing:.05em}
+  .seat.empty{background:#eef1f7;border-color:var(--line);border-style:dashed;color:var(--muted)}
+  .seat.conflict{box-shadow:inset 0 0 0 2px #d64545}
+  .seat.found{outline:3px solid #111827;outline-offset:2px;animation:pulse 1s ease-in-out 3}
+  @keyframes pulse{50%{transform:scale(1.07)}}
+  @media (prefers-reduced-motion:reduce){.seat.found{animation:none}}
+  .searchline{display:flex;flex-wrap:wrap;gap:10px}
+  .searchline input{flex:1 1 220px;width:auto}
+  footer{color:var(--muted);font-size:.85rem;text-align:center;margin-top:8px}
+  @media print{
+    body{background:#fff}
+    .controls,.search-card,footer,.no-print{display:none !important}
+    .card{box-shadow:none;border:none;padding:0}
+    .seat{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🪑 ExamSeat</h1>
+    <p>Generate an exam seating plan that keeps students from the same branch
+       apart wherever possible, then find any seat by roll number.
+       Everything runs locally in your browser — no network needed.</p>
+  </header>
+
+  <section class="card controls" aria-labelledby="setup-h">
+    <h2 id="setup-h">1 · Set up the exam</h2>
+    <div class="grid">
+      <div>
+        <label for="branches">Students per branch
+          <span class="hint">— e.g. CSE:18, ECE:14, ME:10</span></label>
+        <input type="text" id="branches" value="CSE:18, ECE:14, ME:10, CE:8" autocomplete="off">
+      </div>
+      <div>
+        <label for="rooms">Rooms <span class="hint">— name:rows×cols, e.g. A:5x6, B:4x5</span></label>
+        <input type="text" id="rooms" value="A:5x6, B:4x5" autocomplete="off">
+      </div>
+      <div>
+        <label for="seed">Seed <span class="hint">— same seed = same plan</span></label>
+        <input type="number" id="seed" value="42" step="1">
+      </div>
+    </div>
+    <div style="margin-top:14px">
+      <label for="paste">…or paste a roll list
+        <span class="hint">— one student per line: ROLL,Name,Branch (overrides branch counts when filled)</span></label>
+      <textarea id="paste" placeholder="CSE001,Aarav Sharma,CSE&#10;ECE001,Meera Rao,ECE&#10;ME001,Kabir Singh,ME"></textarea>
+    </div>
+    <div class="row">
+      <button type="button" class="primary" id="generate">Generate seating plan</button>
+      <button type="button" id="sample-paste">Fill sample roll list</button>
+      <button type="button" id="clear-paste">Clear roll list</button>
+    </div>
+    <div class="msg" id="setup-msg" role="alert" aria-live="polite"></div>
+  </section>
+
+  <section class="card search-card" aria-labelledby="find-h">
+    <h2 id="find-h">2 · Find a seat by roll number</h2>
+    <div class="searchline">
+      <input type="text" id="search" placeholder="e.g. CSE001" aria-label="Roll number to find" autocomplete="off">
+      <button type="button" class="primary" id="find">Find seat</button>
+      <button type="button" id="download">Download chart CSV</button>
+      <button type="button" id="print">Print chart</button>
+    </div>
+    <div class="msg" id="search-msg" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card" aria-labelledby="plan-h">
+    <h2 id="plan-h">3 · Seating plan</h2>
+    <div class="stats" id="stats"></div>
+    <div class="legend" id="legend" aria-label="Branch colour legend"></div>
+    <p class="hint" style="margin:10px 0 0">A red inner outline marks a seat next to a
+       same-branch neighbour (unavoidable when one branch dominates).</p>
+    <div id="rooms-out" style="margin-top:16px"></div>
+  </section>
+
+  <footer>ExamSeat · greedy branch-interleaving + local-swap improvement ·
+    Python version in <code>projects/examseat/</code> · MIT licensed</footer>
+</div>
+
+<script>
+"use strict";
+/* ExamSeat demo — mirrors the Python core in projects/examseat/examseat/core.py
+   Greedy fill: for each seat, pick the branch with the most students left
+   that does not clash with the left/above neighbours; then a bounded
+   local-swap pass removes any conflicts it can. Deterministic per seed. */
+
+var PALETTE = [
+  { bg: "#dbeafe", border: "#2563eb", ink: "#1e3a8a" },
+  { bg: "#dcfce7", border: "#16a34a", ink: "#14532d" },
+  { bg: "#fef3c7", border: "#d97706", ink: "#78350f" },
+  { bg: "#fce7f3", border: "#db2777", ink: "#831843" },
+  { bg: "#ede9fe", border: "#7c3aed", ink: "#4c1d95" },
+  { bg: "#ccfbf1", border: "#0d9488", ink: "#134e4a" },
+  { bg: "#fee2e2", border: "#dc2626", ink: "#7f1d1d" },
+  { bg: "#e0e7ff", border: "#4f46e5", ink: "#312e81" },
+  { bg: "#ecfccb", border: "#65a30d", ink: "#365314" },
+  { bg: "#ffedd5", border: "#ea580c", ink: "#7c2d12" }
+];
+var MAX_STUDENTS = 2000;
+var MAX_DIMENSION = 50;
+
+function mulberry32(seed) {
+  var a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    var t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function fail(message) { throw new Error(message); }
+
+function parseBranchCounts(spec) {
+  var counts = [], seen = {};
+  String(spec).split(",").forEach(function (part) {
+    part = part.trim();
+    if (!part) return;
+    var bits = part.split(":");
+    if (bits.length !== 2) fail('Invalid branch entry "' + part + '". Use BRANCH:COUNT, e.g. CSE:18.');
+    var branch = bits[0].trim().toUpperCase();
+    var count = Number(bits[1].trim());
+    if (!branch) fail("Branch name must not be empty.");
+    if (!Number.isInteger(count) || count <= 0)
+      fail('Count for branch ' + branch + ' must be a positive whole number.');
+    if (seen[branch]) fail("Branch " + branch + " is listed twice — combine its counts.");
+    seen[branch] = true;
+    counts.push({ branch: branch, count: count });
+  });
+  if (!counts.length) fail("Add at least one branch, e.g. CSE:18, ECE:14.");
+  return counts;
+}
+
+function generateStudents(branchCounts) {
+  var students = [];
+  branchCounts.forEach(function (entry) {
+    for (var i = 1; i <= entry.count; i++) {
+      var roll = entry.branch + String(i).padStart(3, "0");
+      students.push({ roll: roll, name: "Student " + roll, branch: entry.branch });
+    }
+  });
+  return students;
+}
+
+function parsePastedStudents(text) {
+  var students = [], seen = {};
+  var lines = String(text).split(/\r?\n/);
+  lines.forEach(function (raw, idx) {
+    var line = raw.trim();
+    if (!line) return;
+    var parts = line.split(/[,;\t]/).map(function (p) { return p.trim(); }).filter(Boolean);
+    if (parts.length && parts[0].toLowerCase() === "roll") return; // header row
+    var roll, name, branch;
+    if (parts.length >= 3) {
+      roll = parts[0]; name = parts.slice(1, -1).join(", "); branch = parts[parts.length - 1];
+    } else if (parts.length === 2) {
+      roll = parts[0]; branch = parts[1]; name = roll;
+    } else {
+      roll = parts[0]; name = roll;
+      var prefix = roll.match(/^[A-Za-z]+/);
+      branch = prefix ? prefix[0].toUpperCase() : "GEN";
+    }
+    roll = roll.toUpperCase(); branch = branch.toUpperCase();
+    if (!roll || !branch) fail("Line " + (idx + 1) + " is missing a roll or branch.");
+    if (seen[roll]) fail("Duplicate roll number in pasted list: " + roll);
+    seen[roll] = true;
+    students.push({ roll: roll, name: name || roll, branch: branch });
+  });
+  if (!students.length) fail("The pasted roll list is empty.");
+  return students;
+}
+
+function parseRooms(spec) {
+  var rooms = [], seen = {};
+  String(spec).split(",").forEach(function (part) {
+    part = part.trim();
+    if (!part) return;
+    var match = part.match(/^([^:]+):\s*(\d+)\s*[xX]\s*(\d+)$/);
+    if (!match) fail('Invalid room "' + part + '". Use Name:ROWSxCOLS, e.g. A:5x6.');
+    var name = match[1].trim();
+    var rows = Number(match[2]), cols = Number(match[3]);
+    if (!name) fail("Room name must not be empty.");
+    if (rows <= 0 || cols <= 0) fail("Room " + name + " must have positive rows and columns.");
+    if (rows > MAX_DIMENSION || cols > MAX_DIMENSION)
+      fail("Room " + name + " is too large (max " + MAX_DIMENSION + " rows/columns).");
+    if (seen[name]) fail("Room " + name + " is listed twice.");
+    seen[name] = true;
+    rooms.push({ name: name, rows: rows, cols: cols, capacity: rows * cols });
+  });
+  if (!rooms.length) fail("Add at least one room, e.g. A:5x6.");
+  return rooms;
+}
+
+function assignSeats(students, rooms, seed) {
+  if (!students.length) fail("There are no students to seat.");
+  if (students.length > MAX_STUDENTS)
+    fail("Too many students for this demo (max " + MAX_STUDENTS + ").");
+  var capacity = rooms.reduce(function (sum, r) { return sum + r.capacity; }, 0);
+  if (students.length > capacity)
+    fail("Insufficient seats: " + students.length + " students but only " +
+         capacity + " seats (short by " + (students.length - capacity) + "). " +
+         "Add a room or enlarge one.");
+
+  var rng = mulberry32(Number.isInteger(seed) ? seed : 42);
+  var queues = {};
+  students.slice().sort(function (a, b) { return a.roll < b.roll ? -1 : 1; })
+    .forEach(function (s) { (queues[s.branch] = queues[s.branch] || []).push(s); });
+  Object.keys(queues).sort().forEach(function (branch) {
+    var q = queues[branch];
+    for (var i = q.length - 1; i > 0; i--) {
+      var j = Math.floor(rng() * (i + 1));
+      var tmp = q[i]; q[i] = q[j]; q[j] = tmp;
+    }
+  });
+
+  var placed = {};       // "room|row|col" -> student
+  var assignments = [];  // {student, room, row, col}  (row/col 1-based)
+  var remaining = students.length;
+
+  for (var r = 0; r < rooms.length && remaining > 0; r++) {
+    var room = rooms[r];
+    for (var row = 1; row <= room.rows && remaining > 0; row++) {
+      for (var col = 1; col <= room.cols && remaining > 0; col++) {
+        var forbidden = {};
+        [[row, col - 1], [row - 1, col]].forEach(function (pos) {
+          var n = placed[room.name + "|" + pos[0] + "|" + pos[1]];
+          if (n) forbidden[n.branch] = true;
+        });
+        var branch = Object.keys(queues)
+          .filter(function (b) { return queues[b].length > 0; })
+          .sort(function (a, b) {
+            var clash = (forbidden[a] ? 1 : 0) - (forbidden[b] ? 1 : 0);
+            if (clash) return clash;
+            if (queues[b].length !== queues[a].length)
+              return queues[b].length - queues[a].length; // largest remaining first
+            return a < b ? -1 : 1;
+          })[0];
+        var student = queues[branch].shift();
+        placed[room.name + "|" + row + "|" + col] = student;
+        assignments.push({ student: student, room: room.name, row: row, col: col });
+        remaining--;
+      }
+    }
+  }
+  improveWithSwaps(assignments);
+  return assignments;
+}
+
+function localConflicts(grid, key) {
+  var parts = key.split("|"), room = parts[0];
+  var row = Number(parts[1]), col = Number(parts[2]);
+  var branch = grid[key].branch, count = 0;
+  [[row, col - 1], [row, col + 1], [row - 1, col], [row + 1, col]].forEach(function (pos) {
+    var n = grid[room + "|" + pos[0] + "|" + pos[1]];
+    if (n && n.branch === branch) count++;
+  });
+  return count;
+}
+
+function improveWithSwaps(assignments) {
+  if (assignments.length > 600) return; // greedy is enough at that size
+  var grid = {};
+  assignments.forEach(function (a) { grid[a.room + "|" + a.row + "|" + a.col] = a.student; });
+  var keys = assignments.map(function (a) { return a.room + "|" + a.row + "|" + a.col; });
+
+  for (var pass = 0; pass < 60; pass++) {
+    var improved = false;
+    var conflicted = keys.filter(function (k) { return localConflicts(grid, k) > 0; });
+    if (!conflicted.length) break;
+    outer:
+    for (var i = 0; i < conflicted.length; i++) {
+      var source = conflicted[i];
+      for (var j = 0; j < keys.length; j++) {
+        var target = keys[j];
+        if (target === source || grid[target].branch === grid[source].branch) continue;
+        var before = localConflicts(grid, source) + localConflicts(grid, target);
+        var tmp = grid[source]; grid[source] = grid[target]; grid[target] = tmp;
+        var after = localConflicts(grid, source) + localConflicts(grid, target);
+        if (after < before) { improved = true; break outer; }
+        tmp = grid[source]; grid[source] = grid[target]; grid[target] = tmp; // undo
+      }
+    }
+    if (!improved) break;
+  }
+  assignments.forEach(function (a) { a.student = grid[a.room + "|" + a.row + "|" + a.col]; });
+}
+
+function planStats(assignments, rooms) {
+  var grid = {}, pairs = 0, conflicts = 0, conflictSeats = {};
+  assignments.forEach(function (a) { grid[a.room + "|" + a.row + "|" + a.col] = a; });
+  assignments.forEach(function (a) {
+    [[a.row, a.col + 1], [a.row + 1, a.col]].forEach(function (pos) {
+      var n = grid[a.room + "|" + pos[0] + "|" + pos[1]];
+      if (!n) return;
+      pairs++;
+      if (n.student.branch === a.student.branch) {
+        conflicts++;
+        conflictSeats[a.room + "|" + a.row + "|" + a.col] = true;
+        conflictSeats[n.room + "|" + n.row + "|" + n.col] = true;
+      }
+    });
+  });
+  var capacity = rooms.reduce(function (s, r) { return s + r.capacity; }, 0);
+  return {
+    students: assignments.length, capacity: capacity,
+    empty: capacity - assignments.length,
+    pairs: pairs, conflicts: conflicts,
+    rate: pairs ? conflicts / pairs : 0,
+    conflictSeats: conflictSeats
+  };
+}
+
+function planToCsv(assignments) {
+  function esc(v) {
+    v = String(v);
+    return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+  var lines = ["room,row,column,seat,roll,name,branch"];
+  assignments.forEach(function (a) {
+    lines.push([a.room, a.row, a.col,
+      a.room + "-R" + a.row + "C" + a.col,
+      a.student.roll, a.student.name, a.student.branch].map(esc).join(","));
+  });
+  return lines.join("\n") + "\n";
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    parseBranchCounts: parseBranchCounts, generateStudents: generateStudents,
+    parsePastedStudents: parsePastedStudents, parseRooms: parseRooms,
+    assignSeats: assignSeats, planStats: planStats, planToCsv: planToCsv
+  };
+}
+
+/* ---------------- Browser UI (skipped under Node) ---------------- */
+if (typeof document !== "undefined") {
+  var current = null; // {assignments, rooms, stats}
+
+  function el(id) { return document.getElementById(id); }
+  function showMsg(id, text, kind) {
+    var box = el(id);
+    box.textContent = text || "";
+    box.className = "msg" + (text ? " " + kind : "");
+  }
+  function branchColours(assignments) {
+    var branches = [];
+    assignments.forEach(function (a) {
+      if (branches.indexOf(a.student.branch) === -1) branches.push(a.student.branch);
+    });
+    branches.sort();
+    var map = {};
+    branches.forEach(function (b, i) { map[b] = PALETTE[i % PALETTE.length]; });
+    return { branches: branches, map: map };
+  }
+
+  function render() {
+    var stats = current.stats, colours = branchColours(current.assignments);
+    var counts = {};
+    current.assignments.forEach(function (a) {
+      counts[a.student.branch] = (counts[a.student.branch] || 0) + 1;
+    });
+
+    var statsBox = el("stats");
+    statsBox.textContent = "";
+    [
+      [stats.students, "Students seated"],
+      [stats.capacity, "Total seats"],
+      [stats.empty, "Empty seats"],
+      [stats.conflicts + " / " + stats.pairs, "Same-branch neighbours"],
+      [(stats.rate * 100).toFixed(1) + "%", "Conflict rate"]
+    ].forEach(function (pair) {
+      var div = document.createElement("div");
+      div.className = "stat";
+      var b = document.createElement("b"); b.textContent = pair[0];
+      var span = document.createElement("span"); span.textContent = pair[1];
+      div.appendChild(b); div.appendChild(span);
+      statsBox.appendChild(div);
+    });
+
+    var legend = el("legend");
+    legend.textContent = "";
+    colours.branches.forEach(function (branch) {
+      var chip = document.createElement("span");
+      chip.className = "chip";
+      var sw = document.createElement("span");
+      sw.className = "swatch";
+      sw.style.background = colours.map[branch].bg;
+      sw.style.borderColor = colours.map[branch].border;
+      chip.appendChild(sw);
+      chip.appendChild(document.createTextNode(branch + " · " + counts[branch]));
+      legend.appendChild(chip);
+    });
+
+    var bySeat = {};
+    current.assignments.forEach(function (a) {
+      bySeat[a.room + "|" + a.row + "|" + a.col] = a;
+    });
+    var out = el("rooms-out");
+    out.textContent = "";
+    current.rooms.forEach(function (room) {
+      var section = document.createElement("div");
+      section.className = "room";
+      var h = document.createElement("h3");
+      h.textContent = "Room " + room.name;
+      var meta = document.createElement("p");
+      meta.className = "meta";
+      var seated = current.assignments.filter(function (a) { return a.room === room.name; }).length;
+      meta.textContent = room.rows + " rows × " + room.cols + " columns · " +
+        seated + " seated · " + (room.capacity - seated) + " empty";
+      var board = document.createElement("div");
+      board.className = "board";
+      board.textContent = "FRONT / BOARD";
+      var grid = document.createElement("div");
+      grid.className = "seats";
+      grid.style.gridTemplateColumns = "repeat(" + room.cols + ", minmax(64px, 1fr))";
+
+      for (var row = 1; row <= room.rows; row++) {
+        for (var col = 1; col <= room.cols; col++) {
+          var key = room.name + "|" + row + "|" + col;
+          var a = bySeat[key];
+          var cell = document.createElement("div");
+          if (!a) {
+            cell.className = "seat empty";
+            cell.innerHTML = "";
+            var er = document.createElement("span");
+            er.className = "roll"; er.textContent = "EMPTY";
+            var eb = document.createElement("span");
+            eb.className = "branch"; eb.textContent = "R" + row + "C" + col;
+            cell.appendChild(er); cell.appendChild(eb);
+          } else {
+            var c = colours.map[a.student.branch];
+            cell.className = "seat" + (stats.conflictSeats[key] ? " conflict" : "");
+            cell.id = "seat-" + a.student.roll;
+            cell.style.background = c.bg;
+            cell.style.borderColor = c.border;
+            cell.style.color = c.ink;
+            cell.title = a.student.name + " (" + a.student.branch + ") — Room " +
+              room.name + ", row " + row + ", column " + col;
+            var roll = document.createElement("span");
+            roll.className = "roll"; roll.textContent = a.student.roll;
+            var br = document.createElement("span");
+            br.className = "branch";
+            br.textContent = a.student.branch + " · R" + row + "C" + col;
+            cell.appendChild(roll); cell.appendChild(br);
+          }
+          grid.appendChild(cell);
+        }
+      }
+      section.appendChild(h); section.appendChild(meta);
+      section.appendChild(board); section.appendChild(grid);
+      out.appendChild(section);
+    });
+  }
+
+  function generate() {
+    showMsg("setup-msg", "", "");
+    showMsg("search-msg", "", "");
+    try {
+      var paste = el("paste").value.trim();
+      var students = paste
+        ? parsePastedStudents(paste)
+        : generateStudents(parseBranchCounts(el("branches").value));
+      var rooms = parseRooms(el("rooms").value);
+      var seed = Number(el("seed").value);
+      if (!Number.isInteger(seed)) fail("Seed must be a whole number.");
+      var assignments = assignSeats(students, rooms, seed);
+      current = { assignments: assignments, rooms: rooms, stats: planStats(assignments, rooms) };
+      render();
+      showMsg("setup-msg",
+        "Plan generated: " + current.stats.students + " students, " +
+        current.stats.conflicts + " same-branch neighbour pair(s) out of " +
+        current.stats.pairs + " adjacent pairs.", "ok");
+    } catch (err) {
+      showMsg("setup-msg", err.message, "error");
+    }
+  }
+
+  function findSeat() {
+    showMsg("search-msg", "", "");
+    document.querySelectorAll(".seat.found").forEach(function (n) {
+      n.classList.remove("found");
+    });
+    if (!current) { showMsg("search-msg", "Generate a seating plan first.", "error"); return; }
+    var roll = el("search").value.trim().toUpperCase();
+    if (!roll) { showMsg("search-msg", "Type a roll number, e.g. CSE001.", "error"); return; }
+    var found = null;
+    current.assignments.forEach(function (a) {
+      if (a.student.roll === roll) found = a;
+    });
+    if (!found) {
+      showMsg("search-msg", "No seat found for roll " + roll +
+        ". Check the spelling, or regenerate the plan.", "error");
+      return;
+    }
+    showMsg("search-msg",
+      found.student.roll + " — " + found.student.name + " (" + found.student.branch +
+      ") → Room " + found.room + ", row " + found.row + ", column " + found.col +
+      " [" + found.room + "-R" + found.row + "C" + found.col + "]", "ok");
+    var cell = el("seat-" + roll);
+    if (cell) {
+      cell.classList.add("found");
+      cell.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  el("generate").addEventListener("click", generate);
+  el("find").addEventListener("click", findSeat);
+  el("search").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") findSeat();
+  });
+  el("sample-paste").addEventListener("click", function () {
+    var lines = ["roll,name,branch"];
+    [["CSE", 8], ["ECE", 6], ["ME", 5], ["CE", 4]].forEach(function (pair) {
+      for (var i = 1; i <= pair[1]; i++) {
+        var roll = pair[0] + String(i).padStart(3, "0");
+        lines.push(roll + ",Student " + roll + "," + pair[0]);
+      }
+    });
+    el("paste").value = lines.join("\n");
+    el("rooms").value = "A:4x6";
+    generate();
+  });
+  el("clear-paste").addEventListener("click", function () {
+    el("paste").value = "";
+    generate();
+  });
+  el("download").addEventListener("click", function () {
+    if (!current) { showMsg("search-msg", "Generate a seating plan first.", "error"); return; }
+    var blob = new Blob([planToCsv(current.assignments)], { type: "text/csv" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = "examseat-chart.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  });
+  el("print").addEventListener("click", function () { window.print(); });
+
+  generate(); // show the default sample plan immediately
+}
+</script>
+</body>
+</html>

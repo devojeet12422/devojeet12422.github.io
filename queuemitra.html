@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QueueMitra — Campus Queue Tokens</title>
+<style>
+  :root{
+    --ink:#17202b; --muted:#5b6b7c; --bg:#eef3f6; --card:#ffffff;
+    --accent:#0f766e; --accent-dark:#115e59; --priority:#b45309;
+    --priority-bg:#fef3c7; --danger:#b91c1c; --border:#d7e0e8;
+    --ok-bg:#dcfce7; --err-bg:#fee2e2;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       background:var(--bg);color:var(--ink);line-height:1.45}
+  header{background:linear-gradient(135deg,#0f766e,#155e75);color:#fff;
+         padding:28px 20px 22px}
+  header .wrap,main{max-width:1180px;margin:0 auto}
+  header h1{margin:0 0 6px;font-size:2rem;letter-spacing:.2px}
+  header p{margin:0;max-width:820px;color:#d7f0ec}
+  main{padding:20px}
+  .rule{background:var(--card);border:1px solid var(--border);border-left:5px solid var(--accent);
+        border-radius:10px;padding:12px 16px;margin-bottom:16px}
+  #message{display:none;border-radius:10px;padding:11px 16px;margin-bottom:16px;font-weight:600}
+  #message.ok{display:block;background:var(--ok-bg);color:#14532d}
+  #message.error{display:block;background:var(--err-bg);color:#7f1d1d}
+  .layout{display:grid;grid-template-columns:330px 1fr;gap:18px;align-items:start}
+  @media (max-width:860px){.layout{grid-template-columns:1fr}}
+  .panel,.board{background:var(--card);border:1px solid var(--border);
+                 border-radius:12px;padding:16px;margin-bottom:18px;
+                 box-shadow:0 1px 3px rgba(23,32,43,.06)}
+  .panel h2{margin:0 0 12px;font-size:1.05rem}
+  label{display:block;font-size:.86rem;font-weight:600;margin:10px 0 4px}
+  input,select{width:100%;padding:9px 10px;border:1px solid var(--border);
+               border-radius:8px;font:inherit;background:#fff;color:var(--ink)}
+  input:disabled,select:disabled{background:#f1f5f9;color:var(--muted)}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .check{display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-weight:600}
+  .check input{width:auto;margin-top:3px}
+  button{font:inherit;font-weight:650;border:0;border-radius:8px;cursor:pointer;
+         padding:9px 14px;background:var(--accent);color:#fff}
+  button:hover{background:var(--accent-dark)}
+  button.secondary{background:#e2e8f0;color:var(--ink)}
+  button.secondary:hover{background:#cbd5e1}
+  button.danger{background:#fff;color:var(--danger);border:1px solid #fecaca;padding:5px 10px}
+  button.small{padding:5px 10px;font-size:.86rem}
+  .panel button[type=submit]{width:100%;margin-top:14px}
+  .hint{font-size:.83rem;color:var(--muted);margin-top:8px}
+  .boards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+  .board{margin-bottom:0}
+  .board h2{margin:0;font-size:1.12rem}
+  .board .meta{color:var(--muted);font-size:.86rem;margin:3px 0 12px}
+  .board .actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .closed{color:var(--danger);font-weight:700}
+  .serving{background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;
+           padding:10px 12px;margin-bottom:10px}
+  .serving .who{font-weight:750}
+  .serving .btns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+  ol.queue{list-style:none;margin:0;padding:0}
+  ol.queue li{display:flex;gap:10px;align-items:flex-start;padding:9px 4px;
+              border-top:1px solid var(--border)}
+  .pos{font-weight:800;color:var(--accent);min-width:30px}
+  .who{flex:1;min-width:0}
+  .token{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700}
+  .wait{color:var(--muted);font-size:.86rem}
+  .badge{display:inline-block;background:var(--priority-bg);color:var(--priority);
+         border:1px solid #fcd34d;border-radius:999px;padding:0 8px;
+         font-size:.74rem;font-weight:750;vertical-align:1px}
+  .empty{color:var(--muted);padding:8px 4px;border-top:1px solid var(--border)}
+  footer{max-width:1180px;margin:0 auto;padding:0 20px 28px;color:var(--muted);font-size:.88rem}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>🎟️ QueueMitra</h1>
+    <p>Campus office queue tokens with live wait-time estimates and fair
+       priority for differently-abled visitors and senior citizens.
+       Works fully offline — this page mirrors the Python core logic.</p>
+  </div>
+</header>
+
+<main>
+  <div class="rule">
+    <strong>Fair priority rule:</strong> priority tokens go ahead, but at
+    most <strong>2 priority tokens are called in a row</strong> while a
+    normal token is waiting — the next call then goes to the front normal
+    token, so nobody starves. Wait estimates use a rolling average of the
+    last 10 service times at each service. A no-show is requeued once;
+    a second no-show expires the token.
+  </div>
+
+  <div id="message" role="status" aria-live="polite"></div>
+
+  <div class="layout">
+    <div>
+      <section class="panel" aria-labelledby="join-heading">
+        <h2 id="join-heading">Join a queue</h2>
+        <form id="join-form" novalidate>
+          <label for="join-name">Visitor name</label>
+          <input id="join-name" type="text" maxlength="80"
+                 placeholder="e.g. Aarav Sharma" autocomplete="off">
+          <label for="join-service">Service</label>
+          <select id="join-service"></select>
+          <label class="check" for="join-priority">
+            <input id="join-priority" type="checkbox">
+            <span>Priority token (differently-abled / senior citizen)</span>
+          </label>
+          <label for="join-reason">Priority reason</label>
+          <select id="join-reason" disabled>
+            <option value="">Select a reason…</option>
+            <option value="differently-abled">Differently-abled</option>
+            <option value="senior citizen">Senior citizen</option>
+          </select>
+          <button type="submit">Issue token</button>
+        </form>
+        <p class="hint">One active token per person per service — try
+           issuing a second token for the same name to see the validation.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="service-heading">
+        <h2 id="service-heading">Add your own service</h2>
+        <form id="service-form" novalidate>
+          <label for="svc-name">Service name</label>
+          <input id="svc-name" type="text" maxlength="60"
+                 placeholder="e.g. Hostel Office" autocomplete="off">
+          <div class="row">
+            <div>
+              <label for="svc-code">Token code</label>
+              <input id="svc-code" type="text" maxlength="6"
+                     placeholder="HOS" autocomplete="off">
+            </div>
+            <div>
+              <label for="svc-counters">Counters</label>
+              <input id="svc-counters" type="number" min="1" max="20" step="1" value="1">
+            </div>
+          </div>
+          <label for="svc-minutes">Typical service time (minutes)</label>
+          <input id="svc-minutes" type="number" min="0.5" max="120" step="0.5" value="5">
+          <button type="submit">Add service</button>
+        </form>
+      </section>
+
+      <section class="panel" aria-labelledby="sim-heading">
+        <h2 id="sim-heading">Simulated service time</h2>
+        <label for="sim-minutes">Minutes taken when you mark a token “Served”</label>
+        <input id="sim-minutes" type="number" min="0.5" max="120" step="0.5" value="5">
+        <p class="hint">A real counter takes minutes, so the demo compresses
+           time: this value feeds the rolling average exactly like a real
+           measured duration would. Change it and watch estimates move.</p>
+      </section>
+    </div>
+
+    <div class="boards" id="boards"></div>
+  </div>
+</main>
+
+<footer>
+  QueueMitra demo by Devojeet Dey. Sample names/services are seeded so the
+  priority ordering is visible immediately; add your own above. The Python
+  project (core logic, CLI, tests) is the source of truth for these rules.
+</footer>
+
+<script>
+"use strict";
+
+/* QueueMitra browser demo — mirrors queuemitra/core.py rules:
+   2 priority : 1 normal interleaving, rolling average of last 10 service
+   durations, parallel counters, no-show requeue once then expire. */
+
+var PRIORITY_RATIO = 2;
+var ROLLING_WINDOW = 10;
+var MAX_NO_SHOWS = 2;
+
+var services = [];
+var tokens = [];
+
+function makeService(id, name, code, counters, defaultMinutes) {
+  return {
+    id: id, name: name, code: code, counters: counters,
+    defaultSeconds: defaultMinutes * 60, durations: [],
+    nextNumber: 1, nextSeq: 1, streak: 0, open: true
+  };
+}
+
+function seed() {
+  services = [
+    makeService("admissions", "Admissions Desk", "ADM", 1, 5),
+    makeService("fees", "Fee Counter", "FEE", 2, 4),
+    makeService("library", "Library Help", "LIB", 1, 3)
+  ];
+  tokens = [];
+  issueToken("admissions", "Aarav Sharma", false, "");
+  issueToken("admissions", "Priya Singh", false, "");
+  issueToken("admissions", "Ramesh Chandra", true, "senior citizen");
+  issueToken("admissions", "Sana Khan", true, "differently-abled");
+  issueToken("admissions", "Neha Gupta", false, "");
+  issueToken("fees", "Kabir Malhotra", false, "");
+  issueToken("fees", "Ananya Iyer", false, "");
+  issueToken("fees", "Dev Patel", false, "");
+}
+
+function getService(id) {
+  for (var i = 0; i < services.length; i++) {
+    if (services[i].id === id) return services[i];
+  }
+  return null;
+}
+
+function getToken(id) {
+  for (var i = 0; i < tokens.length; i++) {
+    if (tokens[i].id === id) return tokens[i];
+  }
+  return null;
+}
+
+function cleanText(value) {
+  return String(value == null ? "" : value).trim().replace(/\s+/g, " ");
+}
+
+function averageSeconds(service) {
+  if (!service.durations.length) return service.defaultSeconds;
+  var sum = 0;
+  service.durations.forEach(function (d) { sum += d; });
+  return sum / service.durations.length;
+}
+
+function waitingOrdered(service) {
+  var waiting = tokens.filter(function (t) {
+    return t.serviceId === service.id && t.status === "waiting";
+  });
+  var priorityLane = waiting.filter(function (t) { return t.priority; })
+    .sort(function (a, b) { return a.seq - b.seq; });
+  var normalLane = waiting.filter(function (t) { return !t.priority; })
+    .sort(function (a, b) { return a.seq - b.seq; });
+  var ordered = [];
+  var streak = service.streak;
+  while (priorityLane.length || normalLane.length) {
+    if (priorityLane.length && normalLane.length && streak >= PRIORITY_RATIO) {
+      ordered.push(normalLane.shift());
+      streak = 0;
+    } else if (priorityLane.length) {
+      ordered.push(priorityLane.shift());
+      streak = normalLane.length ? streak + 1 : 0;
+    } else {
+      ordered.push(normalLane.shift());
+      streak = 0;
+    }
+  }
+  return ordered;
+}
+
+function calledTokens(service) {
+  return tokens.filter(function (t) {
+    return t.serviceId === service.id && t.status === "called";
+  });
+}
+
+function positionInfo(token) {
+  var service = getService(token.serviceId);
+  if (token.status !== "waiting") {
+    return { position: null, ahead: 0, waitSeconds: 0 };
+  }
+  var ordered = waitingOrdered(service);
+  var index = -1;
+  ordered.forEach(function (t, i) { if (t.id === token.id) index = i; });
+  var rounds = Math.floor((index + calledTokens(service).length) / service.counters);
+  return {
+    position: index + 1, ahead: index,
+    waitSeconds: rounds * averageSeconds(service)
+  };
+}
+
+function issueToken(serviceId, rawName, priority, reason) {
+  var service = getService(serviceId);
+  if (!service) throw new Error("Please choose a service.");
+  if (!service.open) throw new Error(service.name + " is closed to new tokens.");
+  var name = cleanText(rawName);
+  if (!name) throw new Error("Visitor name must not be blank.");
+  if (name.length > 80) throw new Error("Visitor name must be at most 80 characters.");
+  if (priority && !cleanText(reason)) {
+    throw new Error("Please select a priority reason (differently-abled or senior citizen).");
+  }
+  var duplicate = tokens.some(function (t) {
+    return t.serviceId === serviceId &&
+      (t.status === "waiting" || t.status === "called") &&
+      t.name.toLowerCase() === name.toLowerCase();
+  });
+  if (duplicate) {
+    throw new Error(name + " already holds an active token for " + service.name + ".");
+  }
+  var number = service.nextNumber++;
+  var token = {
+    id: service.code + "-" + ("00" + number).slice(-3),
+    serviceId: serviceId, name: name, priority: !!priority,
+    reason: priority ? cleanText(reason) : "",
+    status: "waiting", noShows: 0, seq: service.nextSeq++
+  };
+  tokens.push(token);
+  return token;
+}
+
+function callNext(serviceId) {
+  var service = getService(serviceId);
+  if (!service) throw new Error("Unknown service.");
+  if (calledTokens(service).length >= service.counters) {
+    throw new Error("All " + service.counters + " counter(s) at " +
+      service.name + " are busy — mark someone served or no-show first.");
+  }
+  var ordered = waitingOrdered(service);
+  if (!ordered.length) throw new Error("Nobody is waiting at " + service.name + ".");
+  var token = ordered[0];
+  var normalWaiting = ordered.slice(1).some(function (t) { return !t.priority; });
+  if (token.priority) {
+    service.streak = normalWaiting ? service.streak + 1 : 0;
+  } else {
+    service.streak = 0;
+  }
+  token.status = "called";
+  return token;
+}
+
+function markServed(tokenId, simulatedMinutes) {
+  var token = getToken(tokenId);
+  if (!token) throw new Error("Unknown token " + tokenId + ".");
+  if (token.status !== "called") {
+    throw new Error(tokenId + " is " + token.status + ", not at a counter.");
+  }
+  var minutes = Number(simulatedMinutes);
+  if (!isFinite(minutes) || minutes <= 0 || minutes > 120) {
+    throw new Error("Simulated service time must be between 0.5 and 120 minutes.");
+  }
+  token.status = "served";
+  var service = getService(token.serviceId);
+  service.durations.push(minutes * 60);
+  if (service.durations.length > ROLLING_WINDOW) service.durations.shift();
+  return token;
+}
+
+function markNoShow(tokenId) {
+  var token = getToken(tokenId);
+  if (!token) throw new Error("Unknown token " + tokenId + ".");
+  if (token.status !== "called") {
+    throw new Error(tokenId + " is " + token.status + ", not at a counter.");
+  }
+  var service = getService(token.serviceId);
+  token.noShows += 1;
+  if (token.noShows >= MAX_NO_SHOWS) {
+    token.status = "expired";
+  } else {
+    token.status = "waiting";
+    token.seq = service.nextSeq++; // back of its lane
+  }
+  return token;
+}
+
+function cancelToken(tokenId) {
+  var token = getToken(tokenId);
+  if (!token) throw new Error("Unknown token " + tokenId + ".");
+  if (token.status !== "waiting" && token.status !== "called") {
+    throw new Error(tokenId + " is already " + token.status + " and cannot be cancelled.");
+  }
+  token.status = "cancelled";
+  return token;
+}
+
+function addService(rawName, rawCode, rawCounters, rawMinutes) {
+  var name = cleanText(rawName);
+  var code = cleanText(rawCode).toUpperCase();
+  var counters = Number(rawCounters);
+  var minutes = Number(rawMinutes);
+  if (!name) throw new Error("Service name must not be blank.");
+  if (!/^[A-Z0-9]{2,6}$/.test(code)) {
+    throw new Error("Token code must be 2–6 letters/digits, e.g. HOS.");
+  }
+  if (services.some(function (s) { return s.code === code; })) {
+    throw new Error("Token code " + code + " is already in use.");
+  }
+  if (services.some(function (s) { return s.name.toLowerCase() === name.toLowerCase(); })) {
+    throw new Error("A service named “" + name + "” already exists.");
+  }
+  if (!Number.isInteger(counters) || counters < 1 || counters > 20) {
+    throw new Error("Counters must be a whole number between 1 and 20.");
+  }
+  if (!isFinite(minutes) || minutes <= 0 || minutes > 120) {
+    throw new Error("Typical service time must be between 0.5 and 120 minutes.");
+  }
+  var id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + code.toLowerCase();
+  var service = makeService(id, name, code, counters, minutes);
+  services.push(service);
+  return service;
+}
+
+/* ---------- rendering ---------- */
+
+function esc(value) {
+  return String(value).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;",
+             '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+
+function fmtWait(seconds) {
+  if (seconds <= 0) return "next up";
+  if (seconds < 60) return "≈ " + Math.round(seconds) + " sec";
+  return "≈ " + (seconds / 60).toFixed(1) + " min";
+}
+
+function fmtAvg(service) {
+  var basis = service.durations.length
+    ? "from last " + service.durations.length + " served"
+    : "default, nobody served yet";
+  return "avg service " + (averageSeconds(service) / 60).toFixed(1) +
+    " min (" + basis + ")";
+}
+
+function showMessage(text, isError) {
+  var box = document.getElementById("message");
+  box.textContent = text;
+  box.className = isError ? "error" : "ok";
+}
+
+function renderServiceOptions() {
+  var select = document.getElementById("join-service");
+  var current = select.value;
+  select.innerHTML = services.map(function (s) {
+    return '<option value="' + esc(s.id) + '">' + esc(s.name) +
+      (s.open ? "" : " (closed)") + "</option>";
+  }).join("");
+  if (getService(current)) select.value = current;
+}
+
+function renderBoards() {
+  var html = services.map(function (service) {
+    var called = calledTokens(service);
+    var waiting = waitingOrdered(service);
+    var out = '<section class="board" aria-label="' + esc(service.name) + '">';
+    out += "<h2>" + esc(service.name) + "</h2>";
+    out += '<p class="meta">' + service.counters + " counter(s) · " +
+      fmtAvg(service) +
+      (service.open ? "" : ' · <span class="closed">closed to new tokens</span>') +
+      "</p>";
+    out += '<div class="actions">' +
+      '<button type="button" data-action="next" data-service="' +
+        esc(service.id) + '">Call next</button>' +
+      '<button type="button" class="secondary" data-action="toggle" data-service="' +
+        esc(service.id) + '">' + (service.open ? "Close" : "Reopen") +
+        " to new tokens</button></div>";
+
+    if (!called.length) {
+      out += '<div class="empty">No one at a counter right now.</div>';
+    }
+    called.forEach(function (token) {
+      out += '<div class="serving"><span class="who">Now serving: ' +
+        '<span class="token">' + esc(token.id) + "</span> " + esc(token.name) +
+        (token.priority
+          ? ' <span class="badge">PRIORITY · ' + esc(token.reason) + "</span>"
+          : "") +
+        '</span><div class="btns">' +
+        '<button type="button" class="small" data-action="served" data-token="' +
+          esc(token.id) + '">Served</button>' +
+        '<button type="button" class="small secondary" data-action="noshow" data-token="' +
+          esc(token.id) + '">No-show</button>' +
+        "</div></div>";
+    });
+
+    if (!waiting.length) {
+      out += '<div class="empty">Nobody waiting.</div>';
+    } else {
+      out += '<ol class="queue">';
+      waiting.forEach(function (token) {
+        var info = positionInfo(token);
+        out += "<li><span class=\"pos\">#" + info.position + "</span>" +
+          '<span class="who"><span class="token">' + esc(token.id) +
+          "</span> " + esc(token.name) +
+          (token.priority
+            ? ' <span class="badge">PRIORITY · ' + esc(token.reason) + "</span>"
+            : "") +
+          (token.noShows ? ' <span class="wait">(requeued after no-show)</span>' : "") +
+          '<br><span class="wait">est. wait ' + fmtWait(info.waitSeconds) +
+          "</span></span>" +
+          '<button type="button" class="danger" data-action="cancel" data-token="' +
+            esc(token.id) + '">Cancel</button></li>';
+      });
+      out += "</ol>";
+    }
+    out += "</section>";
+    return out;
+  }).join("");
+  document.getElementById("boards").innerHTML = html;
+}
+
+function render() {
+  renderServiceOptions();
+  renderBoards();
+}
+
+function act(fn) {
+  try {
+    showMessage(fn(), false);
+  } catch (err) {
+    showMessage(err.message, true);
+  }
+  render();
+}
+
+/* ---------- wiring ---------- */
+
+document.getElementById("join-priority").addEventListener("change", function (event) {
+  document.getElementById("join-reason").disabled = !event.target.checked;
+});
+
+document.getElementById("join-form").addEventListener("submit", function (event) {
+  event.preventDefault();
+  var priority = document.getElementById("join-priority").checked;
+  act(function () {
+    var token = issueToken(
+      document.getElementById("join-service").value,
+      document.getElementById("join-name").value,
+      priority,
+      document.getElementById("join-reason").value
+    );
+    var info = positionInfo(token);
+    document.getElementById("join-name").value = "";
+    return "Issued " + token.id + " to " + token.name + " — position " +
+      info.position + ", est. wait " + fmtWait(info.waitSeconds) + ".";
+  });
+});
+
+document.getElementById("service-form").addEventListener("submit", function (event) {
+  event.preventDefault();
+  act(function () {
+    var service = addService(
+      document.getElementById("svc-name").value,
+      document.getElementById("svc-code").value,
+      document.getElementById("svc-counters").value,
+      document.getElementById("svc-minutes").value
+    );
+    document.getElementById("join-service").value = service.id;
+    return "Added service " + service.name + " (" + service.code + "-001, " +
+      service.counters + " counter(s)).";
+  });
+});
+
+document.getElementById("boards").addEventListener("click", function (event) {
+  var button = event.target.closest("button[data-action]");
+  if (!button) return;
+  var action = button.getAttribute("data-action");
+  var tokenId = button.getAttribute("data-token");
+  var serviceId = button.getAttribute("data-service");
+  act(function () {
+    if (action === "next") {
+      var called = callNext(serviceId);
+      return "Calling " + called.id + " — " + called.name + ", please come to the counter.";
+    }
+    if (action === "served") {
+      var served = markServed(tokenId,
+        document.getElementById("sim-minutes").value);
+      return "Served " + served.id + " (" + served.name + "). Estimates updated.";
+    }
+    if (action === "noshow") {
+      var missed = markNoShow(tokenId);
+      return missed.status === "expired"
+        ? missed.id + " (" + missed.name + ") missed twice — token expired."
+        : missed.id + " (" + missed.name + ") requeued once, at the back of their lane.";
+    }
+    if (action === "cancel") {
+      var cancelled = cancelToken(tokenId);
+      return "Cancelled " + cancelled.id + " (" + cancelled.name + ").";
+    }
+    if (action === "toggle") {
+      var service = getService(serviceId);
+      service.open = !service.open;
+      return service.name + (service.open
+        ? " reopened to new tokens."
+        : " closed to new tokens (waiting tokens will still be served).");
+    }
+    return "";
+  });
+});
+
+seed();
+render();
+</script>
+</body>
+</html>

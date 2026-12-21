@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BusMitra — crowdsourced college bus tracking (demo)</title>
+<style>
+  :root { --ink:#1c2430; --muted:#5b6b7f; --accent:#0b6e4f; --accent2:#f2a900;
+          --bad:#b3261e; --card:#ffffff; --bg:#eef3f1; --line:#d7e0da; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         background:var(--bg); color:var(--ink); }
+  header { background:var(--accent); color:#fff; padding:20px 16px; }
+  header h1 { margin:0 0 4px; font-size:26px; }
+  header p { margin:0; opacity:.92; max-width:820px; }
+  main { max-width:920px; margin:0 auto; padding:16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px;
+          padding:16px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
+  h2 { margin:0 0 12px; font-size:18px; }
+  /* Route visual */
+  .route { display:flex; align-items:flex-start; overflow-x:auto; padding:18px 4px 4px; }
+  .stop { flex:1 0 92px; text-align:center; position:relative; padding-top:22px; }
+  .stop::before { content:""; position:absolute; top:9px; left:0; right:0; height:4px;
+                  background:var(--line); }
+  .stop:first-child::before { left:50%; }
+  .stop:last-child::before { right:50%; }
+  .dot { position:absolute; top:2px; left:50%; transform:translateX(-50%);
+         width:18px; height:18px; border-radius:50%; background:#fff;
+         border:4px solid var(--accent); z-index:1; }
+  .stop.passed .dot { background:var(--muted); border-color:var(--muted); }
+  .stop.bus-here .dot { background:var(--accent2); border-color:var(--accent2);
+                        box-shadow:0 0 0 5px rgba(242,169,0,.3); }
+  .stop .name { font-size:13px; font-weight:600; }
+  .stop .off { font-size:12px; color:var(--muted); }
+  .bus-tag { font-size:12px; font-weight:700; color:#8a6100; min-height:16px; }
+  /* Form */
+  form { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  label { font-size:13px; font-weight:600; display:grid; gap:4px; }
+  input, select { padding:9px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  button { padding:10px 14px; border:0; border-radius:8px; background:var(--accent);
+           color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  button.secondary { background:#e4ece8; color:var(--ink); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+  .error { display:none; margin-top:12px; padding:10px 12px; border-radius:8px;
+           background:#fdecea; color:var(--bad); border:1px solid #f3c2bf; font-size:14px; }
+  .ok { display:none; margin-top:12px; padding:10px 12px; border-radius:8px;
+        background:#e6f4ec; color:var(--accent); border:1px solid #bfe3d2; font-size:14px; }
+  /* ETA board */
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px;
+           font-weight:700; }
+  .badge.live { background:#e6f4ec; color:var(--accent); }
+  .badge.schedule { background:#fff4d6; color:#8a6100; }
+  .badge.passed { background:#e8edf1; color:var(--muted); }
+  .conf { display:flex; align-items:center; gap:8px; min-width:130px; }
+  .bar { flex:1; height:8px; background:#e8edf1; border-radius:99px; overflow:hidden; }
+  .bar > div { height:100%; background:var(--accent); }
+  .muted { color:var(--muted); font-size:13px; }
+  ul.log { margin:0; padding-left:18px; font-size:14px; }
+  footer { text-align:center; color:var(--muted); font-size:13px; padding:8px 16px 28px; }
+  @media (max-width:640px){ th:nth-child(5), td:nth-child(5){ display:none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🚌 BusMitra</h1>
+  <p>Crowdsourced college-bus tracking. Students report sightings; BusMitra
+     estimates ETAs downstream with decaying confidence, median consensus,
+     outlier rejection, and a timetable fallback. Single-file offline demo —
+     sample route and timetable.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Campus Loop (sample) — bus <span id="routeBus">B1</span></h2>
+    <div class="route" id="routeVisual" aria-label="Route stops"></div>
+    <p class="muted">Departures: 07:30 · 08:15 · 09:00 · 12:30 · 16:30 · 17:45.
+       Inter-stop travel (min): 6, 6, 6, 6, 7, 11.</p>
+  </section>
+
+  <section class="card">
+    <h2>Report a sighting</h2>
+    <form id="reportForm">
+      <label>Bus ID
+        <input id="busId" value="B1" maxlength="12" required>
+      </label>
+      <label>Stop (type or pick)
+        <input id="stopName" list="stopList" value="Library" required>
+        <datalist id="stopList"></datalist>
+      </label>
+      <label>Minutes ago
+        <input id="minutesAgo" type="number" value="3" step="1" required>
+      </label>
+      <label>Reporter
+        <input id="reporter" value="You" maxlength="30" required>
+      </label>
+      <label>&nbsp;<button type="submit">Report sighting</button></label>
+    </form>
+    <div class="row">
+      <button type="button" class="secondary" id="presetBtn">Load preset scenario</button>
+      <button type="button" class="secondary" id="outlierBtn">Add late-sync outlier report</button>
+      <button type="button" class="secondary" id="clearBtn">Clear reports (timetable fallback)</button>
+    </div>
+    <div class="error" id="errorBox" role="alert"></div>
+    <div class="ok" id="okBox" role="status"></div>
+    <p class="muted">Try invalid input: an unknown stop (e.g. “Airport”),
+       negative minutes ago (future), or a stop behind the bus’s last
+       reported position (wrong direction).</p>
+  </section>
+
+  <section class="card">
+    <h2>ETA board — bus <span id="boardBus">B1</span>
+        <span class="muted" id="boardClock"></span></h2>
+    <table>
+      <thead><tr><th>Stop</th><th>ETA</th><th>In</th><th>Source</th>
+      <th>Confidence</th><th>Notes</th></tr></thead>
+      <tbody id="boardBody"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Sightings log</h2>
+    <ul class="log" id="logList"></ul>
+    <p class="muted" id="logEmpty">No sightings yet — the board above is using the timetable.</p>
+  </section>
+</main>
+<footer>BusMitra demo by Devojeet Dey · mirrors the Python core logic · works offline</footer>
+
+<script>
+"use strict";
+/* ---- Route model (mirrors busmitra/core.py sample_route) ---- */
+var STOPS = [
+  { name: "Hostel Gate",    offset: 0  },
+  { name: "Main Gate",      offset: 6  },
+  { name: "Library",        offset: 12 },
+  { name: "Lecture Block",  offset: 18 },
+  { name: "Canteen",        offset: 24 },
+  { name: "Sports Complex", offset: 31 },
+  { name: "City Bus Stand", offset: 42 }
+];
+var TRAVEL = [6, 6, 6, 6, 7, 11];               // minutes between stops
+var DEPARTURES = ["07:30", "08:15", "09:00", "12:30", "16:30", "17:45"];
+var STALE_MIN = 60, HALF_LIFE_MIN = 15, OUTLIER_MIN = 10, SCHEDULE_CONF = 0.25;
+
+var sightings = [];   // {busId, stop, time (ms epoch), reporter}
+
+function stopIndex(name) {
+  var wanted = String(name || "").trim().toLowerCase();
+  for (var i = 0; i < STOPS.length; i++) {
+    if (STOPS[i].name.toLowerCase() === wanted) return i;
+  }
+  return -1;
+}
+function travelBetween(fromIdx, toIdx) {
+  var sum = 0;
+  for (var i = fromIdx; i < toIdx; i++) sum += TRAVEL[i];
+  return sum;
+}
+function confidenceForAge(ageMin) {
+  return Math.pow(0.5, Math.max(0, ageMin) / HALF_LIFE_MIN);
+}
+function median(values) {
+  var sorted = values.slice().sort(function (a, b) { return a - b; });
+  var mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+function nextScheduledArrival(stopIdx, nowMs) {
+  for (var day = 0; day < 3; day++) {
+    for (var d = 0; d < DEPARTURES.length; d++) {
+      var parts = DEPARTURES[d].split(":");
+      var when = new Date(nowMs);
+      when.setDate(when.getDate() + day);
+      when.setHours(Number(parts[0]), Number(parts[1]), 0, 0);
+      var arrival = when.getTime() + STOPS[stopIdx].offset * 60000;
+      if (arrival >= nowMs) return arrival;
+    }
+  }
+  return null;
+}
+
+/* ---- Validation + intake (same rules as the Python core) ---- */
+function addSighting(busId, stopName, minutesAgo, reporter, nowMs) {
+  busId = String(busId || "").trim();
+  reporter = String(reporter || "").trim();
+  if (!busId) throw new Error("Bus ID must not be empty.");
+  if (!reporter) throw new Error("Reporter must not be empty.");
+  var idx = stopIndex(stopName);
+  if (idx < 0) {
+    throw new Error("Unknown stop \"" + stopName + "\". Route stops: " +
+      STOPS.map(function (s) { return s.name; }).join(", ") + ".");
+  }
+  if (!isFinite(minutesAgo)) throw new Error("Minutes ago must be a number.");
+  var time = nowMs - minutesAgo * 60000;
+  if (time - nowMs > 60000) {
+    throw new Error("Sighting time is in the future — minutes ago cannot be negative.");
+  }
+  var earlier = sightings.filter(function (s) {
+    return s.busId === busId && s.time <= time;
+  });
+  if (earlier.length) {
+    var latest = earlier.reduce(function (a, b) { return a.time >= b.time ? a : b; });
+    var sameTrip = time - latest.time <= 4 * 60 * 60000;
+    if (sameTrip && stopIndex(latest.stop) > idx) {
+      throw new Error("Bus " + busId + " was already reported at " + latest.stop +
+        " (downstream of " + STOPS[idx].name + ") — wrong direction or stale report.");
+    }
+  }
+  var sighting = { busId: busId, stop: STOPS[idx].name, time: time, reporter: reporter };
+  sightings.push(sighting);
+  return sighting;
+}
+
+/* ---- ETA estimation (same pipeline as the Python core) ---- */
+function estimateEta(busId, targetIdx, nowMs) {
+  var fresh = sightings.filter(function (s) {
+    var age = (nowMs - s.time) / 60000;
+    return s.busId === busId && age >= 0 && age <= STALE_MIN;
+  });
+  var downstream = fresh.filter(function (s) { return stopIndex(s.stop) > targetIdx; });
+  var upstream = fresh.filter(function (s) { return stopIndex(s.stop) <= targetIdx; });
+  function newest(list) {
+    return list.reduce(function (a, b) { return a.time >= b.time ? a : b; });
+  }
+  if (downstream.length &&
+      (!upstream.length || newest(downstream).time >= newest(upstream).time)) {
+    var last = newest(downstream);
+    var ageMin = (nowMs - last.time) / 60000;
+    return { eta: null, etaMin: null, source: "passed",
+             confidence: confidenceForAge(ageMin), used: downstream.length,
+             rejected: 0,
+             detail: "last seen at " + last.stop + " " + Math.round(ageMin) + " min ago" };
+  }
+  if (upstream.length) {
+    var predictions = upstream.map(function (s) {
+      return { eta: s.time + travelBetween(stopIndex(s.stop), targetIdx) * 60000,
+               sighting: s };
+    });
+    var kept = predictions, rejected = 0;
+    if (predictions.length >= 3) {
+      var centre = median(predictions.map(function (p) { return p.eta; }));
+      kept = predictions.filter(function (p) {
+        return Math.abs(p.eta - centre) / 60000 <= OUTLIER_MIN;
+      });
+      rejected = predictions.length - kept.length;
+      if (!kept.length) { kept = predictions; rejected = 0; }
+    }
+    var eta = median(kept.map(function (p) { return p.eta; }));
+    var freshestAge = Math.min.apply(null, kept.map(function (p) {
+      return (nowMs - p.sighting.time) / 60000;
+    }));
+    var reporters = {};
+    kept.forEach(function (p) { reporters[p.sighting.reporter.toLowerCase()] = true; });
+    var confidence = Math.min(0.97, confidenceForAge(freshestAge) +
+      Math.min(0.10, 0.03 * (Object.keys(reporters).length - 1)));
+    var etaMin = (eta - nowMs) / 60000;
+    var detail = "median of " + kept.length + " report(s)" +
+      (rejected ? ", " + rejected + " outlier rejected" : "") +
+      ", freshest " + Math.round(freshestAge) + " min old";
+    if (etaMin < 0) detail += "; overdue — may already have passed";
+    return { eta: eta, etaMin: etaMin, source: "live", confidence: confidence,
+             used: kept.length, rejected: rejected, detail: detail };
+  }
+  var scheduled = nextScheduledArrival(targetIdx, nowMs);
+  return { eta: scheduled, etaMin: (scheduled - nowMs) / 60000, source: "schedule",
+           confidence: SCHEDULE_CONF, used: 0, rejected: 0,
+           detail: "no fresh reports; timetable estimate" };
+}
+
+/* ---- Rendering ---- */
+function el(id) { return document.getElementById(id); }
+function esc(text) {
+  return String(text).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function fmtTime(ms) {
+  var d = new Date(ms);
+  return String(d.getHours()).padStart(2, "0") + ":" +
+         String(d.getMinutes()).padStart(2, "0");
+}
+function currentBus() { return el("busId").value.trim() || "B1"; }
+
+function render() {
+  var nowMs = Date.now();
+  var busId = currentBus();
+  el("routeBus").textContent = busId;
+  el("boardBus").textContent = busId;
+  el("boardClock").textContent = "· as of " + fmtTime(nowMs);
+
+  var board = STOPS.map(function (stop, i) { return estimateEta(busId, i, nowMs); });
+
+  /* Route visual: mark passed stops and the bus's latest reported stop. */
+  var mine = sightings.filter(function (s) { return s.busId === busId; });
+  var busIdx = -1;
+  if (mine.length) {
+    var latest = mine.reduce(function (a, b) { return a.time >= b.time ? a : b; });
+    if ((nowMs - latest.time) / 60000 <= STALE_MIN) busIdx = stopIndex(latest.stop);
+  }
+  el("routeVisual").innerHTML = STOPS.map(function (stop, i) {
+    var cls = "stop" + (board[i].source === "passed" ? " passed" : "") +
+              (i === busIdx ? " bus-here" : "");
+    return "<div class=\"" + cls + "\"><div class=\"dot\"></div>" +
+      "<div class=\"bus-tag\">" + (i === busIdx ? "🚌 " + esc(busId) : "") + "</div>" +
+      "<div class=\"name\">" + esc(stop.name) + "</div>" +
+      "<div class=\"off\">+" + stop.offset + " min</div></div>";
+  }).join("");
+
+  el("boardBody").innerHTML = board.map(function (est, i) {
+    var inText = est.etaMin === null ? "passed"
+      : est.etaMin < 0 ? Math.round(-est.etaMin) + "m ago"
+      : Math.round(est.etaMin) + " min";
+    var pct = Math.round(est.confidence * 100);
+    return "<tr><td>" + esc(STOPS[i].name) + "</td>" +
+      "<td>" + (est.eta === null ? "--:--" : fmtTime(est.eta)) + "</td>" +
+      "<td>" + inText + "</td>" +
+      "<td><span class=\"badge " + est.source + "\">" + est.source + "</span></td>" +
+      "<td><div class=\"conf\"><div class=\"bar\"><div style=\"width:" + pct +
+        "%\"></div></div>" + pct + "%</div></td>" +
+      "<td class=\"muted\">" + esc(est.detail) + "</td></tr>";
+  }).join("");
+
+  var sorted = sightings.slice().sort(function (a, b) { return b.time - a.time; });
+  el("logList").innerHTML = sorted.map(function (s) {
+    return "<li><strong>" + esc(s.busId) + "</strong> at " + esc(s.stop) +
+      " · " + fmtTime(s.time) + " (" + Math.max(0, Math.round((nowMs - s.time) / 60000)) +
+      " min ago) · reported by " + esc(s.reporter) + "</li>";
+  }).join("");
+  el("logEmpty").style.display = sightings.length ? "none" : "block";
+}
+
+function showError(message) {
+  el("errorBox").textContent = message;
+  el("errorBox").style.display = "block";
+  el("okBox").style.display = "none";
+}
+function showOk(message) {
+  el("okBox").textContent = message;
+  el("okBox").style.display = "block";
+  el("errorBox").style.display = "none";
+}
+function tryAdd(busId, stop, minutesAgo, reporter) {
+  try {
+    var s = addSighting(busId, stop, minutesAgo, reporter, Date.now());
+    showOk("Recorded: " + s.busId + " at " + s.stop + " (" + minutesAgo +
+           " min ago) by " + s.reporter + ".");
+  } catch (err) {
+    showError(err.message);
+  }
+  render();
+}
+
+/* ---- Wiring ---- */
+el("stopList").innerHTML = STOPS.map(function (s) {
+  return "<option value=\"" + esc(s.name) + "\">";
+}).join("");
+
+el("reportForm").addEventListener("submit", function (event) {
+  event.preventDefault();
+  tryAdd(el("busId").value, el("stopName").value,
+         Number(el("minutesAgo").value), el("reporter").value);
+});
+el("busId").addEventListener("input", render);
+el("presetBtn").addEventListener("click", function () {
+  sightings = [];
+  var nowMs = Date.now();
+  addSighting("B1", "Main Gate", 9, "Asha", nowMs);
+  addSighting("B1", "Library", 4, "Rahul", nowMs);
+  addSighting("B1", "Library", 3, "Priya", nowMs);
+  el("busId").value = "B1";
+  showOk("Preset loaded: three students reported B1 around Main Gate / Library.");
+  render();
+});
+el("outlierBtn").addEventListener("click", function () {
+  tryAdd(currentBus(), "Hostel Gate", 40, "LateSync");
+});
+el("clearBtn").addEventListener("click", function () {
+  sightings = [];
+  showOk("Reports cleared — board now falls back to the timetable.");
+  render();
+});
+
+/* Start with the preset so the board shows live estimates immediately. */
+(function init() {
+  var nowMs = Date.now();
+  addSighting("B1", "Main Gate", 9, "Asha", nowMs);
+  addSighting("B1", "Library", 4, "Rahul", nowMs);
+  addSighting("B1", "Library", 3, "Priya", nowMs);
+  render();
+  setInterval(render, 30000);  // confidence decays as reports age
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KhojLostFound — Campus Lost &amp; Found</title>
+<style>
+  :root{--bg:#f4f6fb;--card:#fff;--ink:#17203a;--muted:#5b657d;--accent:#4f46e5;--accent2:#0e9f6e;--warn:#d97706;--err:#dc2626;--line:#dde3f0}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:linear-gradient(120deg,#312e81,#4f46e5);color:#fff;padding:28px 20px}
+  header h1{margin:0 0 6px;font-size:28px} header p{margin:0;opacity:.88;max-width:760px}
+  main{max-width:1120px;margin:0 auto;padding:20px;display:grid;grid-template-columns:360px 1fr;gap:18px}
+  @media(max-width:820px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 2px 10px rgba(20,30,70,.05)}
+  h2{margin:0 0 12px;font-size:18px} h3{margin:18px 0 8px;font-size:15px}
+  label{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}
+  input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:14px;background:#fff}
+  textarea{resize:vertical;min-height:56px}
+  button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer}
+  button.secondary{background:#eef0ff;color:var(--accent)} button.green{background:var(--accent2)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .errors{background:#fef2f2;border:1px solid #fecaca;color:var(--err);border-radius:8px;padding:10px 14px;margin-top:12px;display:none}
+  .notice{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:8px;padding:10px 14px;margin-top:12px;display:none}
+  .report{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+  .badge{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;padding:2px 8px;border-radius:99px;color:#fff;vertical-align:middle}
+  .badge.lost{background:var(--warn)} .badge.found{background:var(--accent2)} .badge.resolved{background:#94a3b8}
+  .meta{color:var(--muted);font-size:13px;margin:4px 0 8px}
+  .match{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:12px;margin-bottom:10px}
+  .score{font-size:22px;font-weight:800;color:var(--accent)}
+  .bar-row{display:grid;grid-template-columns:74px 1fr 52px;gap:8px;align-items:center;font-size:12px;margin-top:5px}
+  .bar{height:8px;background:#e8ebf6;border-radius:99px;overflow:hidden}
+  .bar>div{height:100%;background:var(--accent)}
+  .hint{color:var(--muted);font-size:13px}
+  footer{max-width:1120px;margin:0 auto;padding:0 20px 26px;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🔎 KhojLostFound</h1>
+  <p>Campus lost &amp; found with fuzzy matching — text similarity, category, location and
+     time closeness combine into one ranked, explainable score. Found items can only be
+     claimed by answering the finder's hidden-detail question. Works fully offline.</p>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Report an item</h2>
+    <label for="kind">I have…</label>
+    <select id="kind">
+      <option value="lost">Lost an item</option>
+      <option value="found">Found an item</option>
+    </select>
+    <label for="title">Title</label>
+    <input id="title" placeholder="e.g. Black wallet with college ID">
+    <label for="description">Description</label>
+    <textarea id="description" placeholder="Colour, brand, contents — details help matching"></textarea>
+    <label for="category">Category</label>
+    <select id="category">
+      <option>electronics</option><option>documents</option><option>keys</option>
+      <option selected>wallet</option><option>bag</option><option>clothing</option>
+      <option>books</option><option>accessories</option><option>other</option>
+    </select>
+    <label for="location">Location</label>
+    <input id="location" placeholder="e.g. Central Library entrance">
+    <label for="date">Date lost / found</label>
+    <input id="date" type="date">
+    <label for="contact">Contact (email or phone)</label>
+    <input id="contact" placeholder="you@example.com">
+    <div id="verifyFields" style="display:none">
+      <label for="vquestion">Verification question (public)</label>
+      <input id="vquestion" placeholder="e.g. What colour is the metro card inside?">
+      <label for="vanswer">Verification answer (hidden — never shown)</label>
+      <input id="vanswer" placeholder="e.g. green metro card">
+    </div>
+    <div class="errors" id="formErrors"></div>
+    <div class="notice" id="formNotice"></div>
+    <p><button id="addBtn" type="button">Add report</button></p>
+    <p class="hint">Try adding a lost “black wallet” near the library — it should match the
+       seeded found wallet. Then claim it: the hidden answer is about the metro card.</p>
+  </section>
+
+  <div>
+    <section class="card">
+      <h2>Open reports</h2>
+      <div id="board"></div>
+    </section>
+
+    <section class="card" style="margin-top:18px">
+      <h2>Ranked matches</h2>
+      <div class="row">
+        <label for="threshold" style="margin:0">Threshold %</label>
+        <input id="threshold" type="number" min="0" max="100" value="35" style="width:84px">
+        <span class="hint" id="matchFor">Pick “See matches” on a report.</span>
+      </div>
+      <div id="matches" style="margin-top:12px"></div>
+    </section>
+
+    <section class="card" id="claimCard" style="margin-top:18px;display:none">
+      <h2>Claim a found item</h2>
+      <p id="claimTitle"></p>
+      <p class="hint" id="claimQuestion"></p>
+      <label for="claimAnswer">Your answer</label>
+      <input id="claimAnswer" placeholder="Only the real owner would know…">
+      <label for="claimContact">Your contact</label>
+      <input id="claimContact" placeholder="you@example.com">
+      <label for="claimLost">Link your lost report (optional, resolved together)</label>
+      <select id="claimLost"><option value="">— none —</option></select>
+      <div class="errors" id="claimErrors"></div>
+      <div class="notice" id="claimNotice"></div>
+      <p class="row">
+        <button id="claimBtn" class="green" type="button">Verify &amp; claim</button>
+        <button id="claimCancel" class="secondary" type="button">Cancel</button>
+      </p>
+    </section>
+  </div>
+</main>
+
+<footer>KhojLostFound by Devojeet Dey · single-file offline demo · scoring mirrors the Python core
+  (text 45% · category 20% · location 20% · time 15%)</footer>
+
+<script>
+"use strict";
+/* ---- scoring: a JS port of khoj.py ---- */
+var WEIGHTS = { text: 0.45, category: 0.20, location: 0.20, time: 0.15 };
+var STOPWORDS = { a:1, an:1, the:1, and:1, or:1, of:1, in:1, on:1, at:1, near:1, my:1, i:1, it:1, is:1, was:1, with:1, to:1, from:1 };
+var MAX_CLAIM_ATTEMPTS = 3;
+
+function tokens(text) {
+  var out = {}, parts = String(text).toLowerCase().match(/[a-z0-9]+/g) || [];
+  parts.forEach(function (t) { if (!STOPWORDS[t]) out[t] = 1; });
+  return out;
+}
+function normalise(text) { return (String(text).toLowerCase().match(/[a-z0-9]+/g) || []).join(" "); }
+function jaccard(a, b) {
+  var ka = Object.keys(a), kb = Object.keys(b);
+  if (!ka.length || !kb.length) return 0;
+  var inter = ka.filter(function (k) { return b[k]; }).length;
+  return inter / (ka.length + kb.length - inter);
+}
+/* difflib-style ratio via longest common subsequence: 2*M / (lenA+lenB) */
+function titleRatio(a, b) {
+  if (!a.length || !b.length) return 0;
+  var prev = new Array(b.length + 1).fill(0);
+  for (var i = 1; i <= a.length; i++) {
+    var cur = [0];
+    for (var j = 1; j <= b.length; j++) {
+      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
+    }
+    prev = cur;
+  }
+  return 2 * prev[b.length] / (a.length + b.length);
+}
+function scorePair(a, b) {
+  var text = 0.65 * jaccard(tokens(a.title + " " + a.description), tokens(b.title + " " + b.description))
+           + 0.35 * titleRatio(normalise(a.title), normalise(b.title));
+  var category = a.category === b.category ? 1 : 0;
+  var location = normalise(a.location) === normalise(b.location)
+    ? 1 : jaccard(tokens(a.location), tokens(b.location));
+  var days = Math.abs((new Date(a.date) - new Date(b.date)) / 86400000);
+  var signals = { text: text, category: category, location: location, time: 1 / (1 + days / 7) };
+  var breakdown = {}, score = 0;
+  Object.keys(WEIGHTS).forEach(function (k) {
+    breakdown[k] = Math.round(100 * WEIGHTS[k] * signals[k] * 100) / 100;
+    score += breakdown[k];
+  });
+  return { report: b, score: Math.round(score * 100) / 100, breakdown: breakdown };
+}
+
+/* ---- state ---- */
+function isoDaysAgo(n) {
+  var d = new Date(); d.setDate(d.getDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+var nextId = 1;
+var reports = [];
+function seed(kind, title, description, category, location, daysAgo, contact, q, ans) {
+  reports.push({ id: nextId++, kind: kind, title: title, description: description,
+    category: category, location: location, date: isoDaysAgo(daysAgo), contact: contact,
+    vquestion: q || "", vanswer: ans || "", status: "open", attempts: 0 });
+}
+seed("lost", "Black wallet with college ID",
+  "Black leather wallet, college ID card and metro card inside", "wallet",
+  "Central Library entrance", 2, "devojeet@example.com");
+seed("lost", "Blue water bottle", "Steel blue bottle with a dent near the cap",
+  "accessories", "CSE block lecture hall 3", 1, "9876543210");
+seed("found", "Black leather wallet",
+  "Found a black wallet containing an ID card near the library steps", "wallet",
+  "Central Library steps", 1, "finder@example.com",
+  "What colour is the metro card inside?", "green metro card");
+seed("found", "Red umbrella", "Red folding umbrella left on a bench",
+  "accessories", "Main gate bus stop", 6, "9876501234",
+  "What pattern is on the handle?", "striped handle");
+
+var selectedId = null, claimId = null;
+
+/* ---- helpers ---- */
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function el(id) { return document.getElementById(id); }
+function show(box, messages) {
+  box.style.display = messages.length ? "block" : "none";
+  box.innerHTML = messages.map(function (m) { return "<div>" + esc(m) + "</div>"; }).join("");
+}
+function validContact(c) {
+  c = c.trim();
+  if (c.indexOf("@") >= 0) {
+    var parts = c.split("@");
+    return parts[0].length > 0 && parts[1] && parts[1].indexOf(".") > 0;
+  }
+  return (c.match(/\d/g) || []).length >= 7;
+}
+
+/* ---- rendering ---- */
+function renderBoard() {
+  var open = reports.filter(function (r) { return r.status === "open"; });
+  el("board").innerHTML = open.length ? open.map(function (r) {
+    return '<div class="report"><span class="badge ' + r.kind + '">' + r.kind.toUpperCase() + "</span> " +
+      "<strong>" + esc(r.title) + "</strong>" +
+      '<div class="meta">' + esc(r.category) + " · " + esc(r.location) + " · " + esc(r.date) +
+      " · " + esc(r.contact) + "</div><div>" + esc(r.description) + "</div>" +
+      (r.kind === "found" ? '<div class="meta">Claim check: ' + esc(r.vquestion) + "</div>" : "") +
+      '<p class="row" style="margin:8px 0 0"><button class="secondary" type="button" data-matches="' + r.id + '">See matches</button>' +
+      (r.kind === "found" ? '<button class="green" type="button" data-claim="' + r.id + '">Claim this</button>' : "") +
+      "</p></div>";
+  }).join("") : '<p class="hint">No open reports. Add one on the left.</p>';
+  Array.prototype.forEach.call(document.querySelectorAll("[data-matches]"), function (b) {
+    b.addEventListener("click", function () { selectedId = Number(b.getAttribute("data-matches")); renderMatches(); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-claim]"), function (b) {
+    b.addEventListener("click", function () { openClaim(Number(b.getAttribute("data-claim"))); });
+  });
+}
+function renderMatches() {
+  var source = reports.filter(function (r) { return r.id === selectedId; })[0];
+  if (!source) { el("matches").innerHTML = ""; return; }
+  var threshold = Number(el("threshold").value);
+  if (isNaN(threshold) || threshold < 0 || threshold > 100) threshold = 35;
+  el("matchFor").textContent = "Matches for “" + source.title + "” (" + source.kind + ") at ≥ " + threshold + "%:";
+  var wanted = source.kind === "lost" ? "found" : "lost";
+  var ranked = reports
+    .filter(function (r) { return r.kind === wanted && r.status === "open"; })
+    .map(function (r) { return scorePair(source, r); })
+    .filter(function (m) { return m.score >= threshold; })
+    .sort(function (x, y) { return y.score - x.score; });
+  el("matches").innerHTML = ranked.length ? ranked.map(function (m) {
+    var bars = Object.keys(WEIGHTS).map(function (k) {
+      var pct = Math.round(m.breakdown[k] / (100 * WEIGHTS[k]) * 100);
+      return '<div class="bar-row"><span>' + k + '</span><div class="bar"><div style="width:' + pct + '%"></div></div><span>+' + m.breakdown[k].toFixed(1) + "</span></div>";
+    }).join("");
+    return '<div class="match"><span class="score">' + m.score.toFixed(1) + "%</span> " +
+      "<strong>" + esc(m.report.title) + "</strong>" +
+      '<div class="meta">' + esc(m.report.category) + " · " + esc(m.report.location) + " · " + esc(m.report.date) + "</div>" +
+      bars + "</div>";
+  }).join("") : '<p class="hint">No ' + wanted + ' reports above the threshold. Lower it or add a report.</p>';
+}
+
+/* ---- add report ---- */
+function toggleVerify() {
+  el("verifyFields").style.display = el("kind").value === "found" ? "block" : "none";
+}
+function addReport() {
+  var r = {
+    id: nextId, kind: el("kind").value, title: el("title").value.trim(),
+    description: el("description").value.trim(), category: el("category").value,
+    location: el("location").value.trim(), date: el("date").value,
+    contact: el("contact").value.trim(),
+    vquestion: el("vquestion").value.trim(), vanswer: el("vanswer").value.trim(),
+    status: "open", attempts: 0
+  };
+  var errors = [];
+  if (r.title.length < 3) errors.push("Title must be at least 3 characters.");
+  if (r.description.length < 10) errors.push("Description must be at least 10 characters.");
+  if (r.location.length < 3) errors.push("Location must be at least 3 characters.");
+  if (!r.date) errors.push("Pick the date it was lost/found.");
+  else if (r.date > isoDaysAgo(0)) errors.push("Date cannot be in the future.");
+  if (!validContact(r.contact)) errors.push("Contact must be an email address or a phone number (7+ digits).");
+  if (r.kind === "found") {
+    if (r.vquestion.length < 5) errors.push("Found reports need a verification question (hidden detail).");
+    if (r.vanswer.length < 2) errors.push("Found reports need a verification answer (kept hidden).");
+  }
+  var duplicate = reports.some(function (x) {
+    return x.status === "open" && x.kind === r.kind &&
+      normalise(x.title) === normalise(r.title) && x.category === r.category &&
+      normalise(x.location) === normalise(r.location) && x.date === r.date &&
+      normalise(x.contact) === normalise(r.contact);
+  });
+  if (!errors.length && duplicate) errors.push("That looks like a duplicate of an open report.");
+  show(el("formErrors"), errors);
+  show(el("formNotice"), []);
+  if (errors.length) return;
+  nextId++;
+  reports.push(r);
+  selectedId = r.id;
+  renderBoard(); renderMatches();
+  show(el("formNotice"), ["Report added — matches are shown on the right."]);
+}
+
+/* ---- claim flow ---- */
+function openClaim(id) {
+  claimId = id;
+  var r = reports.filter(function (x) { return x.id === id; })[0];
+  el("claimCard").style.display = "block";
+  el("claimTitle").innerHTML = "<strong>" + esc(r.title) + "</strong> · " + esc(r.location);
+  el("claimQuestion").textContent = "Verification: " + r.vquestion;
+  el("claimAnswer").value = "";
+  show(el("claimErrors"), []); show(el("claimNotice"), []);
+  el("claimLost").innerHTML = '<option value="">— none —</option>' + reports
+    .filter(function (x) { return x.kind === "lost" && x.status === "open"; })
+    .map(function (x) { return '<option value="' + x.id + '">' + esc(x.title) + "</option>"; }).join("");
+  el("claimCard").scrollIntoView({ behavior: "smooth" });
+}
+function submitClaim() {
+  var r = reports.filter(function (x) { return x.id === claimId; })[0];
+  if (!r) return;
+  var errors = [];
+  var answer = el("claimAnswer").value.trim(), contact = el("claimContact").value.trim();
+  if (!answer) errors.push("Enter your answer to the verification question.");
+  if (!validContact(contact)) errors.push("Your contact must be an email address or a phone number (7+ digits).");
+  if (r.status !== "open") errors.push("This item is already resolved.");
+  if (r.attempts >= MAX_CLAIM_ATTEMPTS) errors.push("Claim attempts locked after 3 wrong answers — contact the finder directly.");
+  show(el("claimErrors"), errors);
+  if (errors.length) return;
+  var expected = tokens(r.vanswer), given = tokens(answer);
+  var correct = Object.keys(expected).length > 0 &&
+    Object.keys(expected).every(function (t) { return given[t]; });
+  if (!correct) {
+    r.attempts++;
+    show(el("claimErrors"), ["Verification answer did not match (" +
+      (MAX_CLAIM_ATTEMPTS - r.attempts) + " attempt(s) left)."]);
+    return;
+  }
+  r.status = "resolved";
+  var linkedId = Number(el("claimLost").value);
+  var linked = reports.filter(function (x) { return x.id === linkedId && x.kind === "lost"; })[0];
+  if (linked) linked.status = "resolved";
+  show(el("claimErrors"), []);
+  show(el("claimNotice"), ["✅ Verified — “" + r.title + "” is now resolved" +
+    (linked ? ", together with your lost report." : ".")]);
+  renderBoard(); renderMatches();
+}
+
+/* ---- wiring ---- */
+el("date").value = isoDaysAgo(0);
+el("kind").addEventListener("change", toggleVerify);
+el("addBtn").addEventListener("click", addReport);
+el("threshold").addEventListener("input", renderMatches);
+el("claimBtn").addEventListener("click", submitClaim);
+el("claimCancel").addEventListener("click", function () { el("claimCard").style.display = "none"; });
+toggleVerify();
+renderBoard();
+selectedId = 1; /* seeded lost wallet, so matches show immediately */
+renderMatches();
+</script>
+</body>
+</html>
